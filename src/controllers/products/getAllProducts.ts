@@ -76,6 +76,12 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		const { isArchive: isArchiveOnlyStatus, match: statusMatch } = buildProductStatusMatch(statusFilter);
 		Object.assign(filter, statusMatch);
 
+		if (!isArchiveOnlyStatus && !projectId) {
+			const archivedProjectIds = await db.collection('projects')
+				.distinct('_id', { workspace_id: context.workspaceId, isArchived: true });
+			if (archivedProjectIds.length) filter.project_id = { $nin: archivedProjectIds };
+		}
+
 		const search = buildProductSearchOr(filterParam);
 		if (search.error) return search.error;
 		if (search.or) filter.$or = search.or;

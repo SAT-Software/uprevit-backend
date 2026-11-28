@@ -9,6 +9,7 @@ import { buildLegacyAuditLookupStage } from '../../utils/auditLogV2Aggregation';
 import { enrichDepartmentsWithImageUrls, enrichUsersWithProfileAvatarUrls } from '../../utils/s3-storage';
 import { buildListFiltersMatch, ListFilterField, parseListQuery } from '../../utils/listQuery';
 import { withTelemetry } from '../../utils/telemetry';
+import { countProductsByProject } from '../../utils/dashboardStats';
 
 const ALLOWED_SORT_FIELDS = [
 	'department_name',
@@ -145,10 +146,30 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		]);
 		const totalCount = countResult.length > 0 ? countResult[0].total : 0;
 
-		const signedUsers = await enrichUsersWithProfileAvatarUrls(departments.flatMap((department) => department.users ?? []), {
-			workspaceId: context.workspaceId,
-			pendingOwnerId: context.cognitoSub,
-		});
+		const [signedUsers, countsByDepartment] = await Promise.all([
+			enrichUsersWithProfileAvatarUrls(departments.flatMap((department) => department.users ?? []), {
+				workspaceId: context.workspaceId,
+				pendingOwnerId: context.cognitoSub,
+			}),
+			(async () => {
+				const counts = new Map<string, { projectCount: number; productCount: number }>();
+				if (!departments.length || isArchive) return counts;
+				const projects = await db.collection('projects')
+					.find(
+						{ workspace_id: context.workspaceId, department_id: { $in: departments.map((department) => department._id!) }, isArchived: { $ne: true } },
+						{ projection: { department_id: 1 } },
+					)
+					.toArray();
+				const productCounts = await countProductsByProject(db, context.workspaceId, projects.map((project) => project._id));
+				for (const project of projects) {
+					const entry = counts.get(project.department_id.toString()) ?? { projectCount: 0, productCount: 0 };
+					entry.projectCount += 1;
+					entry.productCount += productCounts.get(project._id.toString()) ?? 0;
+					counts.set(project.department_id.toString(), entry);
+				}
+				return counts;
+			})(),
+		]);
 		let signedOffset = 0;
 		const departmentsWithSignedAvatars = departments.map((department) => {
 			if (!department.users?.length) return department;
@@ -156,7 +177,10 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			return { ...department, users };
 		});
 
-		const departmentsWithSignedUrls = await enrichDepartmentsWithImageUrls(departmentsWithSignedAvatars, {
+		const departmentsWithSignedUrls = await enrichDepartmentsWithImageUrls(departmentsWithSignedAvatars.map((department) => ({
+			...department,
+			...(countsByDepartment.get(department._id!.toString()) ?? { projectCount: 0, productCount: 0 }),
+		})), {
 			workspaceId: context.workspaceId,
 			pendingOwnerId: context.cognitoSub,
 		});

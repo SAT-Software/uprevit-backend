@@ -24,9 +24,19 @@ const CORE_INDEXES: Record<string, CoreIndex[]> = {
 			partialFilterExpression: { email: { $type: 'string' } },
 		},
 	],
-	products: [{ workspace_id: 1, is_latest: 1 }, { product_lineage_id: 1, version: -1 }, { project_id: 1 }],
+	products: [
+		{ workspace_id: 1, is_latest: 1 },
+		{ workspace_id: 1, is_latest: 1, project_id: 1 },
+		{ product_lineage_id: 1, version: -1 },
+		{ project_id: 1 },
+	],
 	departments: [{ workspace_id: 1, isArchived: 1 }],
-	projects: [{ workspace_id: 1, isArchived: 1 }],
+	projects: [{ workspace_id: 1, isArchived: 1 }, { workspace_id: 1, department_id: 1, isArchived: 1 }],
+	workflows: [
+		{ 'workspaceId': 1, 'status': 1, 'assignments.userId': 1 },
+		{ 'workspaceId': 1, 'status': 1, 'initiator.userId': 1 },
+	],
+	workflowDiscussion: [{ workspaceId: 1, workflowId: 1, kind: 1, status: 1 }],
 	docsChatUsage: [{ key: { expiresAt: 1 }, expireAfterSeconds: 0 }],
 	sourceFiles: [
 		{ workspace_id: 1, type: 1 },

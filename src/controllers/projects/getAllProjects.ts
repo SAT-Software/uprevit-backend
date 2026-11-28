@@ -9,6 +9,7 @@ import { buildLegacyAuditLookupStage } from '../../utils/auditLogV2Aggregation';
 import { enrichProjectsWithImageUrls, enrichUsersWithProfileAvatarUrls } from '../../utils/s3-storage';
 import { buildListFiltersMatch, ListFilterField, parseListQuery } from '../../utils/listQuery';
 import { withTelemetry } from '../../utils/telemetry';
+import { countProductsByProject } from '../../utils/dashboardStats';
 
 const ALLOWED_SORT_FIELDS = [
 	'project_number',
@@ -175,18 +176,37 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			db.collection<Project>('projects').aggregate<{ total: number }>(pipeline.concat({ $count: 'total' })).toArray(),
 		]);
 
-		const signedUsers = await enrichUsersWithProfileAvatarUrls(projects.flatMap((project) => project.users ?? []), {
-			workspaceId: context.workspaceId,
-			pendingOwnerId: context.cognitoSub,
-		});
+		const departmentIds = [...new Map(projects.filter((project) => project.department_id).map((project) => [project.department_id.toString(), project.department_id])).values()];
+		const [signedUsers, departments, productCounts] = await Promise.all([
+			enrichUsersWithProfileAvatarUrls(projects.flatMap((project) => project.users ?? []), {
+				workspaceId: context.workspaceId,
+				pendingOwnerId: context.cognitoSub,
+			}),
+			departmentIds.length
+				? db.collection('departments')
+					.find(
+						{ workspace_id: context.workspaceId, _id: { $in: departmentIds } },
+						{ projection: { department_name: 1 } },
+					)
+					.toArray()
+				: [],
+			isArchive
+				? new Map<string, number>()
+				: countProductsByProject(db, context.workspaceId, projects.map((project) => project._id!)),
+		]);
 		let signedOffset = 0;
 		const projectsWithSignedAvatars = projects.map((project) => {
 			if (!project.users?.length) return project;
 			const users = signedUsers.slice(signedOffset, signedOffset += project.users.length);
 			return { ...project, users };
 		});
+		const departmentById = new Map(departments.map((department) => [department._id.toString(), department]));
 
-		const projectsWithSignedUrls = await enrichProjectsWithImageUrls(projectsWithSignedAvatars, {
+		const projectsWithSignedUrls = await enrichProjectsWithImageUrls(projectsWithSignedAvatars.map((project) => ({
+			...project,
+			department: departmentById.get(String(project.department_id)) ?? null,
+			productCount: productCounts.get(project._id!.toString()) ?? 0,
+		})), {
 			workspaceId: context.workspaceId,
 			pendingOwnerId: context.cognitoSub,
 		});

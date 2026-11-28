@@ -50,6 +50,8 @@ const ensureWorkflowIndexes = async (db: Db) => {
 		workflows.createIndex({ workspaceId: 1, number: 1 }, { unique: true }),
 		workflows.createIndex({ 'workspaceId': 1, 'dates.createdAt': -1 }),
 		workflows.createIndex({ 'workspaceId': 1, 'products.lineageId': 1, 'status': 1 }),
+		workflows.createIndex({ 'workspaceId': 1, 'status': 1, 'assignments.userId': 1 }),
+		workflows.createIndex({ 'workspaceId': 1, 'status': 1, 'initiator.userId': 1 }),
 	]);
 	hasEnsuredIndexes = true;
 };
