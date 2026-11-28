@@ -5,6 +5,9 @@ import { ResponseWrapper } from '../../utils/responseWrapper';
 import { logError } from '../../utils/logger';
 import { assertWorkspaceMatch, requireTenantContext } from '../../utils/tenantContext';
 import { withTelemetry } from '../../utils/telemetry';
+import { countDashboardProducts, createdSinceFilter, extractReviewScope, startOfUtcMonth } from '../../utils/dashboardStats';
+import { ACTIVE_WORKFLOW_STATUSES, UNDECIDED_DECISIONS, WORKFLOWS_COLLECTION, type Workflow } from '../../models/workflow';
+import { WORKFLOW_DISCUSSION_COLLECTION } from '../../models/workflowDiscussion';
 
 /**
  * API endpoint to get dashboard statistics for a workspace
@@ -32,10 +35,9 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		const db = await getDb();
 		const workspaceObjectId = context.workspaceId;
 
-		// Count departments for the workspace
 		const departmentsPromise = db.collection('departments').countDocuments({
 			workspace_id: workspaceObjectId,
-			isArchived: false,
+			isArchived: { $ne: true },
 		});
 
 		const sourceFilesPromise = db.collection('sourceFiles').countDocuments({
@@ -48,47 +50,89 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			isArchived: true,
 		});
 
-		const archivedProjectsPromise = db.collection('projects').countDocuments({
-			workspace_id: workspaceObjectId,
-			isArchived: true,
-		});
-
-		const archivedProductsPromise = db.collection('products').countDocuments({
-			workspace_id: workspaceObjectId,
-			is_archived: true,
-			is_latest: true,
-		});
-
 		const projectsPromise = db.collection('projects').countDocuments({
 			workspace_id: workspaceObjectId,
-			isArchived: false,
+			isArchived: { $ne: true },
 		});
 
-		const productsPromise = db.collection('projects')
-			.distinct('_id', { workspace_id: workspaceObjectId, isArchived: true })
-			.then((archivedProjectIds) => db.collection('products').countDocuments({
-				workspace_id: workspaceObjectId,
-				project_id: { $nin: archivedProjectIds },
-				is_archived: { $ne: true },
-				is_latest: true,
-			}));
+		const archivedProjectIdsPromise = db.collection('projects')
+			.distinct('_id', { workspace_id: workspaceObjectId, isArchived: true });
+
+		const monthStart = startOfUtcMonth();
+		const newDepartmentsPromise = db.collection('departments').countDocuments({
+			workspace_id: workspaceObjectId,
+			isArchived: { $ne: true },
+			...createdSinceFilter(monthStart),
+		});
+		const newProjectsPromise = db.collection('projects').countDocuments({
+			workspace_id: workspaceObjectId,
+			isArchived: { $ne: true },
+			...createdSinceFilter(monthStart),
+		});
+
+		const workflows = db.collection<Workflow>(WORKFLOWS_COLLECTION);
+		const reviewWorkflowsPromise = workflows
+			.find(
+				{
+					workspaceId: workspaceObjectId,
+					status: 'in_review',
+					assignments: { $elemMatch: { userId: context.userId, decision: { $in: UNDECIDED_DECISIONS }, needsReplacement: { $exists: false } } },
+				},
+				{ projection: { assignments: 1 } },
+			)
+			.toArray();
+
+		const productCountsPromise = Promise.all([archivedProjectIdsPromise, reviewWorkflowsPromise])
+			.then(([archivedProjectIds, reviewWorkflows]) => {
+				const { reviewWorkflowIds, reviewProductTargets } = extractReviewScope(reviewWorkflows, context.userId);
+				return countDashboardProducts(db, workspaceObjectId, {
+					archivedProjectIds,
+					reviewWorkflowIds,
+					reviewProductTargets,
+					since: monthStart,
+				});
+			});
+
+		const initiatedWorkflowsPromise = workflows
+			.find(
+				{ 'workspaceId': workspaceObjectId, 'status': { $in: ACTIVE_WORKFLOW_STATUSES }, 'initiator.userId': context.userId },
+				{ projection: { status: 1 } },
+			)
+			.toArray();
+
+		const openChangeRequestsPromise = initiatedWorkflowsPromise.then((initiated) => (initiated.length
+			? db.collection(WORKFLOW_DISCUSSION_COLLECTION).countDocuments({
+				workspaceId: workspaceObjectId,
+				workflowId: { $in: initiated.map((workflow) => workflow._id) },
+				kind: 'change_request',
+				status: 'open',
+			})
+			: 0));
 
 		const [
 			totalDepartments,
 			totalSourceFiles,
 			archivedDepartments,
-			archivedProjects,
-			archivedProducts,
+			archivedProjectIds,
 			totalProjects,
-			totalProducts,
+			newDepartments,
+			newProjects,
+			productCounts,
+			reviewWorkflows,
+			initiatedWorkflows,
+			openChangeRequests,
 		] = await Promise.all([
 			departmentsPromise,
 			sourceFilesPromise,
 			archivedDepartmentsPromise,
-			archivedProjectsPromise,
-			archivedProductsPromise,
+			archivedProjectIdsPromise,
 			projectsPromise,
-			productsPromise,
+			newDepartmentsPromise,
+			newProjectsPromise,
+			productCountsPromise,
+			reviewWorkflowsPromise,
+			initiatedWorkflowsPromise,
+			openChangeRequestsPromise,
 		]);
 
 		return ResponseWrapper.success({
@@ -96,9 +140,16 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			data: {
 				total_departments: totalDepartments,
 				total_projects: totalProjects,
-				total_products: totalProducts,
+				total_products: productCounts.total,
 				total_source_files: totalSourceFiles,
-				total_archives: archivedDepartments + archivedProjects + archivedProducts,
+				total_archives: archivedDepartments + archivedProjectIds.length + productCounts.archived,
+				new_this_month: { departments: newDepartments, projects: newProjects, products: productCounts.newThisMonth },
+				in_review: { products: productCounts.inReview, needs_you: productCounts.inReviewNeedsYou },
+				my_todos: {
+					pending_reviews: reviewWorkflows.length,
+					ready_to_complete: initiatedWorkflows.filter((workflow) => workflow.status === 'ready_to_complete').length,
+					open_change_requests: openChangeRequests,
+				},
 			},
 		});
 	} catch (err) {
