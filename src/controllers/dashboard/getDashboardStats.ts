@@ -5,8 +5,8 @@ import { ResponseWrapper } from '../../utils/responseWrapper';
 import { logError } from '../../utils/logger';
 import { assertWorkspaceMatch, requireTenantContext } from '../../utils/tenantContext';
 import { withTelemetry } from '../../utils/telemetry';
-import { countDashboardProducts, createdSinceFilter, startOfUtcMonth } from '../../utils/dashboardStats';
-import { ACTIVE_WORKFLOW_STATUSES, UNDECIDED_DECISIONS, WORKFLOWS_COLLECTION } from '../../models/workflow';
+import { countDashboardProducts, createdSinceFilter, extractReviewScope, startOfUtcMonth } from '../../utils/dashboardStats';
+import { ACTIVE_WORKFLOW_STATUSES, UNDECIDED_DECISIONS, WORKFLOWS_COLLECTION, type Workflow } from '../../models/workflow';
 import { WORKFLOW_DISCUSSION_COLLECTION } from '../../models/workflowDiscussion';
 
 /**
@@ -70,19 +70,28 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			...createdSinceFilter(monthStart),
 		});
 
-		const workflows = db.collection(WORKFLOWS_COLLECTION);
-		const reviewWorkflowIdsPromise = workflows.distinct('_id', {
-			workspaceId: workspaceObjectId,
-			status: 'in_review',
-			assignments: { $elemMatch: { userId: context.userId, decision: { $in: UNDECIDED_DECISIONS }, needsReplacement: { $exists: false } } },
-		});
+		const workflows = db.collection<Workflow>(WORKFLOWS_COLLECTION);
+		const reviewWorkflowsPromise = workflows
+			.find(
+				{
+					workspaceId: workspaceObjectId,
+					status: 'in_review',
+					assignments: { $elemMatch: { userId: context.userId, decision: { $in: UNDECIDED_DECISIONS }, needsReplacement: { $exists: false } } },
+				},
+				{ projection: { assignments: 1 } },
+			)
+			.toArray();
 
-		const productCountsPromise = Promise.all([archivedProjectIdsPromise, reviewWorkflowIdsPromise])
-			.then(([archivedProjectIds, reviewWorkflowIds]) => countDashboardProducts(db, workspaceObjectId, {
-				archivedProjectIds,
-				reviewWorkflowIds,
-				since: monthStart,
-			}));
+		const productCountsPromise = Promise.all([archivedProjectIdsPromise, reviewWorkflowsPromise])
+			.then(([archivedProjectIds, reviewWorkflows]) => {
+				const { reviewWorkflowIds, reviewProductTargets } = extractReviewScope(reviewWorkflows, context.userId);
+				return countDashboardProducts(db, workspaceObjectId, {
+					archivedProjectIds,
+					reviewWorkflowIds,
+					reviewProductTargets,
+					since: monthStart,
+				});
+			});
 
 		const initiatedWorkflowsPromise = workflows
 			.find(
@@ -109,7 +118,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			newDepartments,
 			newProjects,
 			productCounts,
-			reviewWorkflowIds,
+			reviewWorkflows,
 			initiatedWorkflows,
 			openChangeRequests,
 		] = await Promise.all([
@@ -121,7 +130,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			newDepartmentsPromise,
 			newProjectsPromise,
 			productCountsPromise,
-			reviewWorkflowIdsPromise,
+			reviewWorkflowsPromise,
 			initiatedWorkflowsPromise,
 			openChangeRequestsPromise,
 		]);
@@ -137,7 +146,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 				new_this_month: { departments: newDepartments, projects: newProjects, products: productCounts.newThisMonth },
 				in_review: { products: productCounts.inReview, needs_you: productCounts.inReviewNeedsYou },
 				my_todos: {
-					pending_reviews: reviewWorkflowIds.length,
+					pending_reviews: reviewWorkflows.length,
 					ready_to_complete: initiatedWorkflows.filter((workflow) => workflow.status === 'ready_to_complete').length,
 					open_change_requests: openChangeRequests,
 				},
