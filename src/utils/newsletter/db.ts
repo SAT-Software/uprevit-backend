@@ -20,6 +20,7 @@ export interface NewsletterSubscriber {
 	suppressionReason?: string;
 	confirmTokenHash?: string;
 	confirmTokenExpiresAt?: string;
+	pendingExpiresAt?: number;
 	source?: string;
 }
 

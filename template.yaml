@@ -3133,7 +3133,7 @@ Resources:
         Rules:
           - Id: ExpireAttachments
             Status: Enabled
-            ExpirationInDays: 363
+            ExpirationInDays: 365
             NoncurrentVersionExpiration:
               NoncurrentDays: 1
             AbortIncompleteMultipartUpload:
