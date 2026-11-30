@@ -20,6 +20,7 @@ export interface NewsletterSubscriber {
 	suppressionReason?: string;
 	confirmTokenHash?: string;
 	confirmTokenExpiresAt?: string;
+	pendingExpiresAt?: number;
 	source?: string;
 }
 
@@ -43,6 +44,7 @@ export interface NewsletterBroadcastDelivery {
 	status: 'queued' | 'sent';
 	updatedAt: string;
 	sentAt?: string;
+	expiresAt?: number;
 }
 
 const dynamoClient = new DynamoDBClient({
@@ -65,6 +67,12 @@ const requireTable = (envName: string): string => {
 export const getSubscribersTableName = () => requireTable('NEWSLETTER_SUBSCRIBERS_TABLE');
 export const getBroadcastsTableName = () => requireTable('NEWSLETTER_BROADCASTS_TABLE');
 export const getRateLimitsTableName = () => requireTable('NEWSLETTER_RATE_LIMITS_TABLE');
+
+const PENDING_RETENTION_DAYS = 30;
+const DELIVERY_RETENTION_DAYS = 90;
+
+const epochSecondsAfterDays = (nowIso: string, days: number): number =>
+	Math.floor(new Date(nowIso).getTime() / 1000) + days * 24 * 60 * 60;
 
 export const broadcastDeliveryKey = (postSlug: string, email: string): string =>
 	`delivery#${postSlug}#${email.trim().toLowerCase()}`;
@@ -94,7 +102,7 @@ export const upsertPendingSubscriber = async (params: {
 				ConditionExpression:
 					'attribute_not_exists(#status) OR (#status <> :subscribed AND #status <> :bounced AND #status <> :complained)',
 				UpdateExpression:
-					'SET #status = :status, createdAt = if_not_exists(createdAt, :now), updatedAt = :now, confirmTokenHash = :hash, confirmTokenExpiresAt = :exp, #source = :source REMOVE unsubscribedAt',
+					'SET #status = :status, createdAt = if_not_exists(createdAt, :now), updatedAt = :now, confirmTokenHash = :hash, confirmTokenExpiresAt = :exp, pendingExpiresAt = :pendingExp, #source = :source REMOVE unsubscribedAt',
 				ExpressionAttributeNames: {
 					'#status': 'status',
 					'#source': 'source',
@@ -107,6 +115,7 @@ export const upsertPendingSubscriber = async (params: {
 					':now': params.nowIso,
 					':hash': params.confirmTokenHash,
 					':exp': params.confirmTokenExpiresAt,
+					':pendingExp': epochSecondsAfterDays(params.nowIso, PENDING_RETENTION_DAYS),
 					':source': params.source ?? 'blog',
 				},
 			}),
@@ -126,7 +135,7 @@ export const confirmSubscriber = async (email: string, expectedTokenHash: string
 				Key: { email: email.trim().toLowerCase() },
 				ConditionExpression: '#status = :pending AND confirmTokenHash = :expectedHash AND confirmTokenExpiresAt > :now',
 				UpdateExpression:
-					'SET #status = :status, confirmedAt = :now, updatedAt = :now REMOVE confirmTokenHash, confirmTokenExpiresAt, unsubscribedAt',
+					'SET #status = :status, confirmedAt = :now, updatedAt = :now REMOVE confirmTokenHash, confirmTokenExpiresAt, pendingExpiresAt, unsubscribedAt',
 				ExpressionAttributeNames: { '#status': 'status' },
 				ExpressionAttributeValues: {
 					':pending': 'pending',
@@ -151,7 +160,7 @@ export const unsubscribeSubscriber = async (email: string, nowIso: string): Prom
 				Key: { email: email.trim().toLowerCase() },
 				ConditionExpression: 'attribute_not_exists(#status) OR (#status <> :bounced AND #status <> :complained)',
 				UpdateExpression:
-					'SET #status = :status, createdAt = if_not_exists(createdAt, :now), updatedAt = :now, unsubscribedAt = :now REMOVE confirmTokenHash, confirmTokenExpiresAt',
+					'SET #status = :status, createdAt = if_not_exists(createdAt, :now), updatedAt = :now, unsubscribedAt = :now REMOVE confirmTokenHash, confirmTokenExpiresAt, pendingExpiresAt',
 				ExpressionAttributeNames: { '#status': 'status' },
 				ExpressionAttributeValues: {
 					':status': 'unsubscribed',
@@ -178,7 +187,7 @@ export const suppressSubscriber = async (params: {
 			TableName: getSubscribersTableName(),
 			Key: { email: params.email.trim().toLowerCase() },
 			UpdateExpression:
-				'SET #status = :status, createdAt = if_not_exists(createdAt, :now), updatedAt = :now, suppressedAt = :now, suppressionReason = :reason REMOVE confirmTokenHash, confirmTokenExpiresAt',
+				'SET #status = :status, createdAt = if_not_exists(createdAt, :now), updatedAt = :now, suppressedAt = :now, suppressionReason = :reason REMOVE confirmTokenHash, confirmTokenExpiresAt, pendingExpiresAt',
 			ExpressionAttributeNames: { '#status': 'status' },
 			ExpressionAttributeValues: {
 				':status': params.status,
@@ -361,6 +370,7 @@ export const markBroadcastDeliveryQueued = async (postSlug: string, email: strin
 					email: normalizedEmail,
 					status: 'queued',
 					updatedAt: nowIso,
+					expiresAt: epochSecondsAfterDays(nowIso, DELIVERY_RETENTION_DAYS),
 				} satisfies NewsletterBroadcastDelivery,
 				ConditionExpression: 'attribute_not_exists(slug)',
 			}),
@@ -379,13 +389,15 @@ export const markBroadcastDeliverySent = async (postSlug: string, email: string,
 				TableName: getBroadcastsTableName(),
 				Key: { slug: broadcastDeliveryKey(postSlug, normalizedEmail) },
 				ConditionExpression: 'attribute_not_exists(#status) OR #status <> :sent',
-				UpdateExpression: 'SET postSlug = :postSlug, email = :email, #status = :sent, sentAt = :now, updatedAt = :now',
+				UpdateExpression:
+					'SET postSlug = :postSlug, email = :email, #status = :sent, sentAt = :now, updatedAt = :now, expiresAt = if_not_exists(expiresAt, :expiresAt)',
 				ExpressionAttributeNames: { '#status': 'status' },
 				ExpressionAttributeValues: {
 					':postSlug': postSlug,
 					':email': normalizedEmail,
 					':sent': 'sent',
 					':now': nowIso,
+					':expiresAt': epochSecondsAfterDays(nowIso, DELIVERY_RETENTION_DAYS),
 				},
 			}),
 		);

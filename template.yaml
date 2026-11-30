@@ -241,6 +241,7 @@ Conditions:
   HasNewsletterTurnstileSecretParam: !Not [!Equals [!Ref NewsletterTurnstileSecretParam, ""]]
   HasNewsletterTokenSecretParam: !Not [!Equals [!Ref NewsletterTokenSecretParam, ""]]
   HasMonitoringAlerts: !Not [!Equals [!Ref MonitoringAlertEmail, ""]]
+  IsProdStack: !Equals [!Ref AWS::StackName, "uprevit-prod"]
 
 Resources:
   HealthFunction:
@@ -312,6 +313,9 @@ Resources:
       KeySchema:
         - AttributeName: email
           KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: pendingExpiresAt
+        Enabled: true
       GlobalSecondaryIndexes:
         - IndexName: StatusIndex
           KeySchema:
@@ -333,6 +337,9 @@ Resources:
       KeySchema:
         - AttributeName: slug
           KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
 
   NewsletterRateLimitsTable:
     Type: AWS::DynamoDB::Table
@@ -2803,6 +2810,34 @@ Resources:
     Metadata:
       BuildMethod: makefile
 
+  EnforceLogRetentionScheduledFunction:
+    Type: AWS::Serverless::Function
+    Condition: IsProdStack
+    Properties:
+      CodeUri: src/
+      Handler: controllers/maintenance/enforceLogRetentionScheduled.lambdaHandler
+      Timeout: 300
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - logs:DescribeLogGroups
+              Resource: "*"
+            - Effect: Allow
+              Action:
+                - logs:PutRetentionPolicy
+              Resource:
+                - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/*"
+                - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/amplify/*"
+      Events:
+        EnforceLogRetentionSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: rate(7 days)
+            Enabled: true
+    Metadata:
+      BuildMethod: makefile
+
   PlatformAdminGetBillingAccountFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -3094,6 +3129,18 @@ Resources:
               SSEAlgorithm: AES256
       VersioningConfiguration:
         Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireAttachments
+            Status: Enabled
+            ExpirationInDays: 365
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+          - Id: RemoveExpiredDeleteMarkers
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
       CorsConfiguration: !If
         - HasSupportAttachmentsAllowedOrigins
         - CorsRules:

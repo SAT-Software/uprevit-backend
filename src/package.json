@@ -16,6 +16,7 @@
 		"migrate:workflow-release": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/migrateWorkflowRelease.ts",
 		"migrate:legacy-product-images": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/migrateLegacyProductImages.ts",
 		"ensure:core-indexes": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/ensureCoreIndexes.ts",
+		"migrate:retention-indexes": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/migrateRetentionIndexes.ts",
 		"ensure:search-indexes": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/ensureSearchIndexes.ts",
 		"check:source-file-keys": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/checkSourceFileKeys.ts",
 		"migrate:bookmarks-latest-version": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/migrateBookmarksToLatestVersion.ts",
@@ -24,6 +25,7 @@
 		"newsletter:send-blog": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/sendBlogBroadcast.ts"
 	},
 	"dependencies": {
+		"@aws-sdk/client-cloudwatch-logs": "^3.1179.0",
 		"@aws-sdk/client-cognito-identity-provider": "^3.679.0",
 		"@aws-sdk/client-dynamodb": "^3.1179.0",
 		"@aws-sdk/client-s3": "^3.990.0",
