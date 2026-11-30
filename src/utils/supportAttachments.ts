@@ -23,6 +23,8 @@ const getBucket = (): string => {
 	return bucket;
 };
 
+export const SUPPORT_ATTACHMENT_RETENTION_SECONDS = 365 * 24 * 60 * 60;
+
 let hasEnsuredIndexes = false;
 
 export const ensureSupportAttachmentIndexes = async () => {
@@ -30,6 +32,9 @@ export const ensureSupportAttachmentIndexes = async () => {
 	const db = await getDb();
 	await Promise.all([
 		db.collection<SupportAttachment>(SUPPORT_ATTACHMENT_COLLECTION).createIndex({ attachmentId: 1 }, { unique: true }),
+		db
+			.collection<SupportAttachment>(SUPPORT_ATTACHMENT_COLLECTION)
+			.createIndex({ createdAt: 1 }, { expireAfterSeconds: SUPPORT_ATTACHMENT_RETENTION_SECONDS }),
 		db.collection<SupportAttachmentQuota>(SUPPORT_ATTACHMENT_QUOTA_COLLECTION).createIndex({ userId: 1 }, { unique: true }),
 	]);
 	hasEnsuredIndexes = true;

@@ -6,6 +6,7 @@ build-%:
 	$(ESBUILD) $(ENTRY) $(ESBUILD_FLAGS) --outdir="$(ARTIFACTS_DIR)"
 
 build-HealthFunction: ENTRY := controllers/health/getHealth.ts
+build-EnforceLogRetentionScheduledFunction: ENTRY := controllers/maintenance/enforceLogRetentionScheduled.ts
 build-ContactSubmitFunction: ENTRY := controllers/contact/submitContact.ts
 build-NewsletterSubscribeFunction: ENTRY := controllers/newsletter/subscribeNewsletter.ts
 build-NewsletterConfirmFunction: ENTRY := controllers/newsletter/confirmNewsletter.ts

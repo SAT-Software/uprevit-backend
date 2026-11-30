@@ -12,10 +12,11 @@ import { withTelemetry } from '../../utils/telemetry';
 type FreezeInput = {
 	usageFreezeEnabled?: boolean;
 	accessFreezeEnabled?: boolean;
+	endedAt?: string | null;
 };
 
 /**
- * Updates workspace usage and access freeze flags.
+ * Updates workspace usage and access freeze flags and the date the workspace contract ended.
  * @param {APIGatewayProxyEvent} event API Gateway request event
  * @return {Promise<APIGatewayProxyResult>} Updated workspace freeze state payload
  */
@@ -38,8 +39,17 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			return ResponseWrapper.badRequest('Invalid JSON in request body');
 		}
 
-		if (typeof input.usageFreezeEnabled !== 'boolean' && typeof input.accessFreezeEnabled !== 'boolean') {
-			return ResponseWrapper.badRequest('At least one freeze flag is required');
+		if (
+			typeof input.usageFreezeEnabled !== 'boolean' &&
+			typeof input.accessFreezeEnabled !== 'boolean' &&
+			input.endedAt === undefined
+		) {
+			return ResponseWrapper.badRequest('At least one freeze flag or endedAt is required');
+		}
+
+		const endedAt = typeof input.endedAt === 'string' ? new Date(input.endedAt) : null;
+		if (input.endedAt !== undefined && input.endedAt !== null && (!endedAt || Number.isNaN(endedAt.getTime()))) {
+			return ResponseWrapper.badRequest('endedAt must be a valid date or null');
 		}
 
 		const workspaceObjectId = new ObjectId(workspaceId);
@@ -50,6 +60,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		const now = new Date();
 		const { operator } = operatorResult.context;
 		const updates: Record<string, unknown> = {};
+		const unsets: Record<string, ''> = {};
 
 		if (typeof input.usageFreezeEnabled === 'boolean') {
 			updates.workspaceUsageFreeze = {
@@ -66,9 +77,12 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			};
 		}
 
+		if (endedAt) updates.endedAt = endedAt;
+		if (input.endedAt === null) unsets.endedAt = '';
+
 		const updated = await db.collection<Workspace>('workspaces').findOneAndUpdate(
 			{ _id: workspaceObjectId },
-			{ $set: updates },
+			{ ...(Object.keys(updates).length ? { $set: updates } : {}), ...(Object.keys(unsets).length ? { $unset: unsets } : {}) },
 			{ returnDocument: 'after' },
 		);
 
@@ -81,7 +95,10 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			workspaceId: workspaceObjectId,
 			entityId: workspaceObjectId.toString(),
 			summary: `Updated workspace freezes for ${workspace.workspaceName}`,
-			changes: Object.entries(updates).map(([path, value]) => ({ path, to: value })),
+			changes: [
+				...Object.entries(updates).map(([path, value]) => ({ path, to: value })),
+				...Object.keys(unsets).map((path) => ({ path, to: null })),
+			],
 			auth: auth.payload,
 			operator,
 			event,

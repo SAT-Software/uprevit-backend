@@ -82,6 +82,7 @@ export const serializeWorkspaceFreezes = (workspace: Workspace) => ({
 			updatedAt: workspace.workspaceAccessFreeze.updatedAt.toISOString(),
 		}
 		: { enabled: false, updatedAt: null },
+	endedAt: workspace.endedAt ? workspace.endedAt.toISOString() : null,
 });
 
 export const buildBillingSummary = async ({
