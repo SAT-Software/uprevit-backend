@@ -5,6 +5,10 @@ export type QueryOperator =
     | 'not_equals'
     | 'contains'
     | 'not_contains'
+    | 'starts_with'
+    | 'ends_with'
+    | 'in'
+    | 'not_in'
     | 'exists'
     | 'not_exists'
     | 'contains_any'
@@ -15,7 +19,9 @@ export type QueryOperator =
     | 'lte'
     | 'on'
     | 'before'
-    | 'after';
+    | 'after'
+    | 'on_or_before'
+    | 'on_or_after';
 
 export type ConditionLogic = 'AND' | 'OR';
 
@@ -63,6 +69,9 @@ export type ReportFieldType =
 	| 'option'
 	| 'boolean'
 	| 'presence'
+	| 'asset_presence'
+	| 'workbook_presence'
+	| 'workbook_text'
 	| 'number'
 	| 'date'
 	| 'list'
@@ -70,7 +79,7 @@ export type ReportFieldType =
 	| 'tab'
 	| 'count';
 
-export type ReportField = { type: ReportFieldType; path?: string; options?: readonly string[] };
+export type ReportField = { type: ReportFieldType; path?: string; paths?: readonly string[]; options?: readonly string[] };
 
 export type ReportSection = {
 	path?: string;
@@ -90,6 +99,15 @@ const graphicSection = (entities: readonly string[], fields: Record<string, Repo
 	fields: { text, description: text, label_presence: list, ...fields, item_count: itemCount },
 });
 
+const workbookSection = (path: string): ReportSection => ({
+	path,
+	fields: {
+		tab_completed: { type: 'boolean' },
+		has_data: { type: 'workbook_presence', path: 'data' },
+		cell_text: { type: 'workbook_text', path: 'data' },
+	},
+});
+
 export const REPORT_SECTIONS: Record<string, ReportSection> = {
 	root: {
 		fields: {
@@ -98,9 +116,13 @@ export const REPORT_SECTIONS: Record<string, ReportSection> = {
 			product_plan_number: text,
 			department_name: text,
 			department_description: text,
+			department_manager: text,
+			department_is_archived: { type: 'boolean' },
 			project_name: text,
 			project_description: text,
 			project_number: text,
+			project_manager: text,
+			project_is_archived: { type: 'boolean' },
 			status: { type: 'option', options: ['draft', 'submitted', 'in_review', 'released', 'obsolete'] },
 			version: { type: 'number' },
 			is_latest: { type: 'boolean' },
@@ -121,6 +143,7 @@ export const REPORT_SECTIONS: Record<string, ReportSection> = {
 		fields: {
 			owner: { type: 'person', path: 'report_owner' },
 			contributors: { type: 'person', path: 'report_contributors' },
+			contributor_count: { type: 'count', path: 'contributor_user_ids' },
 			in_active_workflow: { type: 'presence', path: 'active_workflow_id' },
 			released_by_workflow: { type: 'presence', path: 'released_by_workflow_id' },
 			legacy_release: { type: 'boolean' },
@@ -177,9 +200,12 @@ export const REPORT_SECTIONS: Record<string, ReportSection> = {
 			label_type: list,
 			dimensions: text,
 			print_direction: text,
+			has_image: { type: 'asset_presence', paths: ['image', 'key'] },
 			item_count: itemCount,
 		},
 	},
+	product_data: workbookSection('product_data'),
+	operational_parameters: workbookSection('operational_parameters'),
 	label_tags: {
 		path: 'label_tags.data',
 		isArray: true,
@@ -188,30 +214,34 @@ export const REPORT_SECTIONS: Record<string, ReportSection> = {
 			description: text,
 			type: text,
 			legend_text: { type: 'list', path: 'legend_items.text' },
+			has_tagged_image: { type: 'asset_presence', paths: ['tagged_image', 'tagged_image_key'] },
 			item_count: itemCount,
 		},
 	},
 };
 
-const TEXT_OPERATORS: QueryOperator[] = ['equals', 'not_equals', 'contains', 'not_contains', 'exists', 'not_exists'];
+const TEXT_OPERATORS: QueryOperator[] = ['equals', 'not_equals', 'contains', 'not_contains', 'starts_with', 'ends_with', 'exists', 'not_exists'];
 const COMPARE_OPERATORS: QueryOperator[] = ['equals', 'not_equals', 'gt', 'gte', 'lt', 'lte'];
 
 export const REPORT_OPERATORS: Record<ReportFieldType, QueryOperator[]> = {
-	text: TEXT_OPERATORS,
+	text: [...TEXT_OPERATORS, 'in', 'not_in'],
 	person: TEXT_OPERATORS,
-	option: ['equals', 'not_equals'],
+	option: ['equals', 'not_equals', 'in', 'not_in'],
 	boolean: ['equals', 'not_equals'],
 	presence: ['equals', 'not_equals'],
+	asset_presence: ['equals', 'not_equals'],
+	workbook_presence: ['equals', 'not_equals'],
+	workbook_text: TEXT_OPERATORS,
 	tab: ['equals', 'not_equals'],
 	number: [...COMPARE_OPERATORS, 'exists', 'not_exists'],
 	count: COMPARE_OPERATORS,
-	date: ['on', 'before', 'after', 'exists', 'not_exists'],
+	date: ['on', 'before', 'after', 'on_or_before', 'on_or_after', 'exists', 'not_exists'],
 	list: ['contains', 'not_contains', 'contains_any', 'contains_all', 'exists', 'not_exists'],
 };
 
 export const NO_VALUE_OPERATORS = ['exists', 'not_exists'];
 
-export const ARRAY_OPERATORS = ['contains_any', 'contains_all'];
+export const ARRAY_OPERATORS = ['contains_any', 'contains_all', 'in', 'not_in'];
 
 export const EXPORT_LIMITS = {
 	PDF: 1000,
