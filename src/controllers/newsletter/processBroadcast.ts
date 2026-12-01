@@ -1,10 +1,12 @@
 import type { Context, SQSBatchItemFailure, SQSBatchResponse, SQSEvent } from 'aws-lambda';
 import { logError, logInfo, logWarn } from '../../utils/logger';
 import {
+	claimBroadcastDelivery,
 	getBroadcastDelivery,
 	getSubscriber,
 	incrementBroadcastCounter,
 	markBroadcastDeliverySent,
+	releaseBroadcastDeliveryClaim,
 } from '../../utils/newsletter/db';
 import { type BlogPostEmailPayload, renderBlogPostEmail, sendNewsletterEmail } from '../../utils/newsletter/emails';
 import {
@@ -70,6 +72,7 @@ export const lambdaHandler = withTelemetry(async (event: SQSEvent, context?: Con
 			continue;
 		}
 
+		let claimed = false;
 		try {
 			const existingDelivery = await getBroadcastDelivery(message.slug, email);
 			if (existingDelivery?.status === 'sent') {
@@ -83,6 +86,12 @@ export const lambdaHandler = withTelemetry(async (event: SQSEvent, context?: Con
 					slug: message.slug,
 					status: subscriber?.status ?? 'missing',
 				});
+				continue;
+			}
+
+			claimed = await claimBroadcastDelivery(message.slug, email, record.messageId, new Date().toISOString());
+			if (!claimed) {
+				logInfo('Skipping broadcast recipient already claimed or delivered', { slug: message.slug });
 				continue;
 			}
 
@@ -108,15 +117,26 @@ export const lambdaHandler = withTelemetry(async (event: SQSEvent, context?: Con
 				email: rendered,
 				oneClickUnsubscribeUrl,
 			});
+		} catch (error) {
+			if (claimed) {
+				await releaseBroadcastDeliveryClaim(message.slug, email, record.messageId, new Date().toISOString()).catch(() => undefined);
+			}
+			logError('Failed to send newsletter broadcast email', error, { slug: message.slug, messageId: record.messageId });
+			await incrementBroadcastCounter(message.slug, 'failedCount').catch(() => undefined);
+			batchItemFailures.push({ itemIdentifier: record.messageId });
+			continue;
+		}
 
+		try {
 			const recorded = await markBroadcastDeliverySent(message.slug, email, new Date().toISOString());
 			if (recorded) {
 				await incrementBroadcastCounter(message.slug, 'sentCount').catch(() => undefined);
 			}
 		} catch (error) {
-			logError('Failed to send newsletter broadcast email', error, { slug: message.slug, messageId: record.messageId });
-			await incrementBroadcastCounter(message.slug, 'failedCount').catch(() => undefined);
-			batchItemFailures.push({ itemIdentifier: record.messageId });
+			logError('Sent newsletter broadcast email but failed to record delivery status', error, {
+				slug: message.slug,
+				messageId: record.messageId,
+			});
 		}
 	}
 

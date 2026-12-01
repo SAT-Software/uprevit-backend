@@ -4,7 +4,7 @@ import { EDITOR_USER_TYPES, type User } from '../../models/user';
 import { recordAuditEvent } from '../../utils/auditLogV2';
 import { getDb, withTransaction } from '../../utils/db';
 import { logError } from '../../utils/logger';
-import { findMemberAccessBlockers, parseAdminMemberAccess, parseAssignableMemberAccess, syncMemberCognitoGroups, type MemberAccess } from '../../utils/memberAccess';
+import { findMemberAccessBlockers, parseAdminMemberAccess, parseAssignableMemberAccess, syncMemberCognitoGroups, type MemberAccess, type MemberAccessBlockers } from '../../utils/memberAccess';
 import { assertSeatActivationAllowed, verifySeatLimitAfterActivation } from '../../utils/billing/enforcement';
 import { seatClassForUserType } from '../../utils/billing/usageRecording';
 import { ResponseWrapper } from '../../utils/responseWrapper';
@@ -45,7 +45,8 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			: parseAssignableMemberAccess(input.userType, input.isManager);
 		if (typeof access === 'string') return ResponseWrapper.badRequest(access);
 
-		const blockers = !access.userType || !EDITOR_USER_TYPES.includes(access.userType)
+		const losesEditAccess = !access.userType || !EDITOR_USER_TYPES.includes(access.userType);
+		const blockers = losesEditAccess
 			? await findMemberAccessBlockers(db, context.workspaceId, target._id!, access.userType)
 			: { products: [], workflows: [] };
 		if (input.dryRun === true) return ResponseWrapper.success({ blockers });
@@ -59,19 +60,35 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			if (!seatCheck.allowed) return ResponseWrapper.forbidden(seatCheck.reason);
 		}
 
+		const previousAccess: MemberAccess = {
+			userType: target.userType === undefined ? 'user' : target.userType,
+			isManager: target.isManager === true,
+		};
 		await syncMemberCognitoGroups(target.email, access);
-		await withTransaction(async (txDb, session) => {
-			await txDb.collection<User>('users').updateOne({ _id: target._id }, { $set: access }, { session });
-			await touchActiveWorkflows(txDb, context.workspaceId, { 'assignments.userId': target._id }, session);
-		});
+		let txBlockers: MemberAccessBlockers | null = null;
+		try {
+			await withTransaction(async (txDb, session) => {
+				await txDb.collection<User>('users').updateOne({ _id: target._id }, { $set: access }, { session });
+				if (losesEditAccess) {
+					const currentBlockers = await findMemberAccessBlockers(txDb, context.workspaceId, target._id!, access.userType, session);
+					if (currentBlockers.products.length > 0 || currentBlockers.workflows.length > 0) {
+						txBlockers = currentBlockers;
+						throw new Error('MEMBER_ACCESS_BLOCKERS_CONFLICT');
+					}
+				}
+				await touchActiveWorkflows(txDb, context.workspaceId, { 'assignments.userId': target._id }, session);
+			});
+		} catch (txError) {
+			if (txBlockers) {
+				await syncMemberCognitoGroups(target.email, previousAccess);
+				return ResponseWrapper.conflict('Reassign this member\'s Products and workflows first', { blockers: txBlockers });
+			}
+			throw txError;
+		}
 
 		if (takesNewSeat) {
 			const postChangeCheck = await verifySeatLimitAfterActivation(context.workspaceId, seatClass);
 			if (!postChangeCheck.allowed) {
-				const previousAccess: MemberAccess = {
-					userType: target.userType === undefined ? 'user' : target.userType,
-					isManager: target.isManager === true,
-				};
 				const restored = await users.updateOne({ _id: target._id, ...access }, { $set: previousAccess });
 				if (restored.modifiedCount > 0) await syncMemberCognitoGroups(target.email, previousAccess);
 				return ResponseWrapper.forbidden(postChangeCheck.reason);

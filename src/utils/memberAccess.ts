@@ -3,7 +3,7 @@ import {
 	AdminRemoveUserFromGroupCommand,
 	CognitoIdentityProviderClient,
 } from '@aws-sdk/client-cognito-identity-provider';
-import { Db, ObjectId } from 'mongodb';
+import { ClientSession, Db, ObjectId } from 'mongodb';
 import type { Product } from '../models/product';
 import type { UserType } from '../models/user';
 import { ACTIVE_WORKFLOW_STATUSES, WORKFLOWS_COLLECTION, type Workflow } from '../models/workflow';
@@ -75,12 +75,13 @@ export const findMemberAccessBlockers = async (
 	workspaceId: ObjectId,
 	userId: ObjectId,
 	nextUserType: UserType | null,
+	session?: ClientSession,
 ): Promise<MemberAccessBlockers> => {
 	const [products, workflows] = await Promise.all([
 		db.collection<Product>('products')
 			.find(
 				{ workspace_id: workspaceId, is_latest: true, $or: [{ owner_user_id: userId }, { contributor_user_ids: userId }] },
-				{ projection: { product_name: 1, owner_user_id: 1 } },
+				{ projection: { product_name: 1, owner_user_id: 1 }, session },
 			)
 			.toArray(),
 		db.collection<Workflow>(WORKFLOWS_COLLECTION)
@@ -90,7 +91,7 @@ export const findMemberAccessBlockers = async (
 					status: { $in: ACTIVE_WORKFLOW_STATUSES },
 					$or: [{ 'initiator.userId': userId }, ...(nextUserType ? [] : [{ 'assignments.userId': userId }])],
 				},
-				{ projection: { numberLabel: 1, name: 1, initiator: 1 } },
+				{ projection: { numberLabel: 1, name: 1, initiator: 1 }, session },
 			)
 			.toArray(),
 	]);
