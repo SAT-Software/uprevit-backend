@@ -91,7 +91,16 @@ export const lambdaHandler = withTelemetry(async (event: SQSEvent, context?: Con
 
 			claimed = await claimBroadcastDelivery(message.slug, email, record.messageId, new Date().toISOString());
 			if (!claimed) {
-				logInfo('Skipping broadcast recipient already claimed or delivered', { slug: message.slug });
+				const currentDelivery = await getBroadcastDelivery(message.slug, email);
+				if (currentDelivery?.status === 'sent') {
+					logInfo('Skipping already-delivered broadcast recipient on SQS retry', { slug: message.slug });
+					continue;
+				}
+				logWarn('Deferring broadcast recipient while an existing delivery claim is active', {
+					slug: message.slug,
+					messageId: record.messageId,
+				});
+				batchItemFailures.push({ itemIdentifier: record.messageId });
 				continue;
 			}
 
