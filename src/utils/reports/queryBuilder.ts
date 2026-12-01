@@ -29,7 +29,9 @@ const getField = (condition: QueryCondition): { section: ReportSection; field: R
 
 const isValidValue = (field: ReportField, operator: QueryOperator, value: unknown): boolean => {
 	if (ARRAY_OPERATORS.includes(operator)) {
-		return Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string' && item.trim());
+		if (!Array.isArray(value) || value.length === 0) return false;
+		if (!value.every((item) => typeof item === 'string' && item.trim())) return false;
+		return field.options ? value.every((item) => field.options!.includes(item)) : true;
 	}
 	if (typeof value !== 'string' || !value.trim()) return false;
 	switch (field.type) {
@@ -38,6 +40,7 @@ const isValidValue = (field: ReportField, operator: QueryOperator, value: unknow
 		return field.options!.includes(value);
 	case 'boolean':
 	case 'presence':
+	case 'workbook_presence':
 		return value === 'true' || value === 'false';
 	case 'number':
 		return Number.isFinite(Number(value));
@@ -82,6 +85,7 @@ export function validateConditions(conditions: QueryCondition[]): APIGatewayProx
 const NEGATED: Partial<Record<QueryOperator, QueryOperator>> = {
 	not_equals: 'equals',
 	not_contains: 'contains',
+	not_in: 'in',
 	not_exists: 'exists',
 };
 
@@ -89,6 +93,21 @@ const COMPARE: Partial<Record<QueryOperator, string>> = { gt: '$gt', gte: '$gte'
 
 const exactRegex = (value: string) => new RegExp(`^${escapeRegex(value.trim())}$`, 'i');
 const containsRegex = (value: string) => new RegExp(escapeRegex(value.trim()), 'i');
+const startsWithRegex = (value: string) => new RegExp(`^${escapeRegex(value.trim())}`, 'i');
+const endsWithRegex = (value: string) => new RegExp(`${escapeRegex(value.trim())}$`, 'i');
+const textRegexPattern = (operator: QueryOperator, value: string): string => {
+	const escaped = escapeRegex(value.trim());
+	if (operator === 'equals') return `^${escaped}$`;
+	if (operator === 'starts_with') return `^${escaped}`;
+	if (operator === 'ends_with') return `${escaped}$`;
+	return escaped;
+};
+const textRegex = (operator: QueryOperator, value: string): RegExp => {
+	if (operator === 'equals') return exactRegex(value);
+	if (operator === 'starts_with') return startsWithRegex(value);
+	if (operator === 'ends_with') return endsWithRegex(value);
+	return containsRegex(value);
+};
 const negate = (match: Document): Document => ({ $nor: [match] });
 
 function buildDateMatch(path: string, operator: QueryOperator, value?: string | string[]): Document {
@@ -98,17 +117,88 @@ function buildDateMatch(path: string, operator: QueryOperator, value?: string | 
 
 	const [dayStart, nextDay] = parseDayInterval(value as string)!;
 	if (operator === 'before') return { $expr: { $and: [{ $ne: [date, null] }, { $lt: [date, dayStart] }] } };
+	if (operator === 'on_or_before') return { $expr: { $and: [{ $ne: [date, null] }, { $lt: [date, nextDay] }] } };
 	if (operator === 'after') return { $expr: { $gte: [date, nextDay] } };
+	if (operator === 'on_or_after') return { $expr: { $gte: [date, dayStart] } };
 	return { $expr: { $and: [{ $gte: [date, dayStart] }, { $lt: [date, nextDay] }] } };
 }
 
-function buildCountMatch(section: ReportSection, operator: QueryOperator, value?: string | string[]): Document {
-	const items = { $ifNull: [`$${section.path}`, []] };
+function buildCountMatch(section: ReportSection, field: ReportField, operator: QueryOperator, value?: string | string[]): Document {
+	const countPath = field.path ?? section.path;
+	const items = { $ifNull: [`$${countPath}`, []] };
 	const matching = section.entities
 		? { $filter: { input: items, as: 'item', cond: { $in: ['$$item.entity', section.entities] } } }
 		: items;
 	const mongoOperator = COMPARE[operator] ?? (operator === 'equals' ? '$eq' : '$ne');
 	return { $expr: { [mongoOperator]: [{ $size: matching }, Number(value)] } };
+}
+
+function workbookTextValuesExpr(path: string): Document {
+	const objectEntries = (input: unknown) => ({
+		$cond: [{ $eq: [{ $type: input }, 'object'] }, { $objectToArray: input }, []],
+	});
+	const wb = {
+		$let: {
+			vars: { raw: `$${path}` },
+			in: {
+				$cond: [
+					{ $eq: [{ $type: '$$raw.workbook_data' }, 'object'] },
+					'$$raw.workbook_data',
+					{ $cond: [{ $eq: [{ $type: '$$raw' }, 'object'] }, '$$raw', {}] },
+				],
+			},
+		},
+	};
+	return {
+		$let: {
+			vars: { wb },
+			in: {
+				$filter: {
+					input: {
+						$map: {
+							input: {
+								$concatArrays: [
+									objectEntries('$$wb.cells'),
+									objectEntries('$$wb.headers'),
+								],
+							},
+							as: 'entry',
+							in: {
+								$trim: {
+									input: {
+										$convert: { input: '$$entry.v', to: 'string', onError: '', onNull: '' },
+									},
+								},
+							},
+						},
+					},
+					as: 'val',
+					cond: { $ne: ['$$val', ''] },
+				},
+			},
+		},
+	};
+}
+
+function buildWorkbookMatch(path: string, field: ReportField, operator: QueryOperator, value?: string | string[]): Document {
+	const values = workbookTextValuesExpr(path);
+	const hasValues: Document = { $expr: { $gt: [{ $size: values }, 0] } };
+	if (field.type === 'workbook_presence') {
+		return value === 'true' ? hasValues : negate(hasValues);
+	}
+	if (operator === 'exists') return hasValues;
+	const pattern = textRegexPattern(operator, typeof value === 'string' ? value : '');
+	return {
+		$expr: {
+			$anyElementTrue: {
+				$map: {
+					input: values,
+					as: 'val',
+					in: { $regexMatch: { input: '$$val', regex: pattern, options: 'i' } },
+				},
+			},
+		},
+	};
 }
 
 /**
@@ -124,13 +214,16 @@ function buildFieldMatch(path: string, field: ReportField, operator: QueryOperat
 
 	if (field.type === 'person') {
 		if (operator === 'exists') return { [`${path}.0`]: { $exists: true } };
-		const regex = operator === 'equals' ? exactRegex(text) : containsRegex(text);
+		const regex = textRegex(operator, text);
 		return { [path]: { $elemMatch: { $or: [{ name: regex }, { email: regex }] } } };
 	}
 	if (field.type === 'boolean') return { [path]: text === 'true' ? true : { $ne: true } };
 	if (field.type === 'presence') {
 		const present = { [path]: { $exists: true, $ne: null } };
 		return text === 'true' ? present : negate(present);
+	}
+	if (field.type === 'workbook_presence' || field.type === 'workbook_text') {
+		return buildWorkbookMatch(path, field, operator, value);
 	}
 	if (field.type === 'tab') return { [`${text}.tab_completed`]: true };
 	if (field.type === 'number') {
@@ -139,9 +232,9 @@ function buildFieldMatch(path: string, field: ReportField, operator: QueryOperat
 		return { [path]: compare ? { [compare]: Number(text) } : Number(text) };
 	}
 	if (operator === 'exists') return { [path]: { $exists: true, $nin: [null, '', []] } };
-	if (operator === 'contains_any') return { [path]: { $in: (value as string[]).map(exactRegex) } };
+	if (operator === 'in' || operator === 'contains_any') return { [path]: { $in: (value as string[]).map(exactRegex) } };
 	if (operator === 'contains_all') return { [path]: { $all: (value as string[]).map(exactRegex) } };
-	return { [path]: operator === 'equals' ? exactRegex(text) : containsRegex(text) };
+	return { [path]: textRegex(operator, text) };
 }
 
 type BuiltCondition = { query: Document; item?: { tab: string; match: Document } };
@@ -155,7 +248,7 @@ function buildCondition(condition: QueryCondition): BuiltCondition {
 	const { tab, field: key, operator, value } = condition;
 	const { section, field } = getField(condition)!;
 
-	if (field.type === 'count') return { query: buildCountMatch(section, operator, value) };
+	if (field.type === 'count') return { query: buildCountMatch(section, field, operator, value) };
 
 	const path = field.path ?? key;
 	if (field.type === 'date') return { query: buildDateMatch(path, operator, value) };
@@ -241,32 +334,62 @@ const PERSON_LOOKUPS: Record<string, { localField: string; as: string }> = {
 	contributors: { localField: 'contributor_user_ids', as: 'report_contributors' },
 };
 
+const PARENT_LOOKUPS: {
+	collection: string;
+	localField: string;
+	alias: string;
+	fields: Record<string, string>;
+}[] = [
+	{
+		collection: 'departments',
+		localField: 'department_id',
+		alias: 'report_department',
+		fields: {
+			department_name: 'department_name',
+			department_description: 'department_description',
+			department_manager: 'manager',
+			department_is_archived: 'isArchived',
+		},
+	},
+	{
+		collection: 'projects',
+		localField: 'project_id',
+		alias: 'report_project',
+		fields: {
+			project_name: 'project_name',
+			project_description: 'project_description',
+			project_number: 'project_number',
+			project_manager: 'project_manager',
+			project_is_archived: 'isArchived',
+		},
+	},
+];
+
 function buildLookups(conditions: QueryCondition[], workspaceId: ObjectId): Document[] {
 	const pipeline: Document[] = [];
 	const rootFields = new Set(conditions
 		.filter((condition) => hasOwn(REPORT_SECTIONS, condition.tab) && !REPORT_SECTIONS[condition.tab].path)
 		.map((condition) => condition.field));
 
-	for (const parent of ['department', 'project']) {
-		const fields = [`${parent}_name`, `${parent}_description`];
-		if (parent === 'project') fields.push('project_number');
-		if (!fields.some((field) => rootFields.has(field))) continue;
+	for (const { collection, localField, alias, fields } of PARENT_LOOKUPS) {
+		const entries = Object.entries(fields);
+		if (!entries.some(([reportField]) => rootFields.has(reportField))) continue;
 
-		const alias = `report_${parent}`;
+		const sourceFields = [...new Set(entries.map(([, sourceField]) => sourceField))];
 		pipeline.push({
 			$lookup: {
-				from: `${parent}s`,
-				let: { parentId: { $convert: { input: `$${parent}_id`, to: 'objectId', onError: null, onNull: null } } },
+				from: collection,
+				let: { parentId: { $convert: { input: `$${localField}`, to: 'objectId', onError: null, onNull: null } } },
 				pipeline: [
 					{ $match: { workspace_id: workspaceId, $expr: { $eq: ['$_id', '$$parentId'] } } },
-					{ $project: Object.fromEntries(fields.map((field) => [field, 1])) },
+					{ $project: Object.fromEntries(sourceFields.map((field) => [field, 1])) },
 				],
 				as: alias,
 			},
 		});
 		pipeline.push({
-			$set: Object.fromEntries(fields.map((field) => [
-				field, { $ifNull: [{ $arrayElemAt: [`$${alias}.${field}`, 0] }, null] },
+			$set: Object.fromEntries(entries.map(([reportField, sourceField]) => [
+				reportField, { $ifNull: [{ $arrayElemAt: [`$${alias}.${sourceField}`, 0] }, null] },
 			])),
 		});
 	}
