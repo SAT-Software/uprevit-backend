@@ -6,9 +6,9 @@ The main infrastructure entrypoint is `template.yaml`, and the application code 
 
 ## Current Release
 
-**0.11.0** adds product import from the Uprevit template and PostHog error tracking for backend errors, with paged analytics drill-downs and clearer onboarding logo errors.
+**0.12.0** adds workspace global search, Approver and Manager access with seat-class billing, workspace audit trail and data retention policies, saved report queries and organized report filters, the Export Jobs module, dashboard metrics, public contact and blog newsletter APIs, security hardening, and a Node.js 24 Lambda runtime upgrade.
 
-See [CHANGELOG.md](./CHANGELOG.md) for the full release notes. Use it with the `0.11.0` UI release.
+See [CHANGELOG.md](./CHANGELOG.md) for the full release notes. Use it with the `0.12.0` UI release.
 
 ## Environment Variables
 
@@ -105,7 +105,16 @@ Recommended release flow:
 5. Create the release tag
 6. Merge `main` back into `develop`
 
-Keep release versions aligned with `../uprevit-ui`, and merge and verify the backend before the UI. For this release, use `release/0.11.0` and create the `v0.11.0` tag after production verification. After `main` deploys, fast-forward `demo` to the same `main` commit so both environments run the same SHA.
+Keep release versions aligned with `../uprevit-ui`, and merge and verify the backend before the UI. For this release, use `release/0.12.0` and create the `v0.12.0` tag after production verification. After `main` deploys, fast-forward `demo` to the same `main` commit so both environments run the same SHA.
+
+### 0.12.0 release steps
+
+After the `0.12.0` backend deploys to an environment, rehearse each index or migration script against its database with `--dry-run` first, check the output, then run it without `--dry-run`:
+
+1. `MONGODB_URI=... DB_NAME=... npm --prefix src run ensure:core-indexes -- --dry-run`
+2. `MONGODB_URI=... DB_NAME=... npm --prefix src run ensure:search-indexes -- --dry-run`
+3. `MONGODB_URI=... DB_NAME=... npm --prefix src run migrate:retention-indexes -- --dry-run`
+4. `MONGODB_URI=... DB_NAME=... UPLOADS_BUCKET=... AWS_PROFILE=... npm --prefix src run migrate:legacy-product-images -- --dry-run`
 
 Existing databases need the product lifecycle migration (`src/scripts/migrateProductLifecycle.ts`) and Product Owner backfill (`src/scripts/backfillProductOwners.ts`). Rehearse both on dev with `--dry-run` first and verify their counts. The lifecycle migration maps legacy Submitted versions to Released or Obsolete and separates archiving from status; the owner backfill preserves existing owners and fills missing ones from the creator or an active workspace admin.
 
