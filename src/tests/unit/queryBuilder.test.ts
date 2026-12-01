@@ -210,7 +210,9 @@ describe('validateCondition and buildConditionsMatch', () => {
 		const match = buildConditionsMatch([specCompleted, specHasData, opText]);
 		expect(match.$and[0]).toEqual({ 'product_data.tab_completed': true });
 		expect(match.$and[1]).toHaveProperty('$expr.$gt');
+		expect(JSON.stringify(match.$and[1])).toContain('$$wb.sheets');
 		expect(match.$and[2]).toHaveProperty('$expr.$anyElementTrue');
+		expect(JSON.stringify(match.$and[2])).toContain('$$this.data.cells');
 	});
 
 	it('supports contributor_count, label_components.has_image, and label_tags.has_tagged_image', () => {
@@ -243,10 +245,28 @@ describe('validateCondition and buildConditionsMatch', () => {
 			$and: [{ $expr: { $gte: [{ $size: { $ifNull: ['$contributor_user_ids', []] } }, 2] } }],
 		});
 		expect(buildConditionsMatch([hasImg])).toEqual({
-			$and: [{ 'label_components.data': { $elemMatch: { image: { $exists: true, $ne: null } } } }],
+			$and: [{
+				'label_components.data': {
+					$elemMatch: {
+						$or: [
+							{ image: { $type: 'string', $regex: /\S/ } },
+							{ key: { $type: 'string', $regex: /\S/ } },
+						],
+					},
+				},
+			}],
 		});
 		expect(buildConditionsMatch([hasTagged])).toEqual({
-			$and: [{ 'label_tags.data': { $elemMatch: { tagged_image: { $exists: true, $ne: null } } } }],
+			$and: [{
+				'label_tags.data': {
+					$elemMatch: {
+						$or: [
+							{ tagged_image: { $type: 'string', $regex: /\S/ } },
+							{ tagged_image_key: { $type: 'string', $regex: /\S/ } },
+						],
+					},
+				},
+			}],
 		});
 	});
 });

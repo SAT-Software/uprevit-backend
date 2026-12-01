@@ -40,6 +40,7 @@ const isValidValue = (field: ReportField, operator: QueryOperator, value: unknow
 		return field.options!.includes(value);
 	case 'boolean':
 	case 'presence':
+	case 'asset_presence':
 	case 'workbook_presence':
 		return value === 'true' || value === 'false';
 	case 'number':
@@ -137,6 +138,12 @@ function workbookTextValuesExpr(path: string): Document {
 	const objectEntries = (input: unknown) => ({
 		$cond: [{ $eq: [{ $type: input }, 'object'] }, { $objectToArray: input }, []],
 	});
+	const sheetEntries = (sheetExpr: string) => ({
+		$concatArrays: [
+			objectEntries(`${sheetExpr}.cells`),
+			objectEntries(`${sheetExpr}.headers`),
+		],
+	});
 	const wb = {
 		$let: {
 			vars: { raw: `$${path}` },
@@ -149,6 +156,25 @@ function workbookTextValuesExpr(path: string): Document {
 			},
 		},
 	};
+	const multiSheetEntries = {
+		$cond: [
+			{ $isArray: '$$wb.sheets' },
+			{
+				$reduce: {
+					input: '$$wb.sheets',
+					initialValue: [],
+					in: {
+						$concatArrays: [
+							'$$value',
+							sheetEntries('$$this.data'),
+							sheetEntries('$$this'),
+						],
+					},
+				},
+			},
+			[],
+		],
+	};
 	return {
 		$let: {
 			vars: { wb },
@@ -158,8 +184,8 @@ function workbookTextValuesExpr(path: string): Document {
 						$map: {
 							input: {
 								$concatArrays: [
-									objectEntries('$$wb.cells'),
-									objectEntries('$$wb.headers'),
+									sheetEntries('$$wb'),
+									multiSheetEntries,
 								],
 							},
 							as: 'entry',
@@ -220,6 +246,15 @@ function buildFieldMatch(path: string, field: ReportField, operator: QueryOperat
 	if (field.type === 'boolean') return { [path]: text === 'true' ? true : { $ne: true } };
 	if (field.type === 'presence') {
 		const present = { [path]: { $exists: true, $ne: null } };
+		return text === 'true' ? present : negate(present);
+	}
+	if (field.type === 'asset_presence') {
+		const targetPaths = field.paths ?? [path];
+		const present: Document = {
+			$or: targetPaths.map((targetPath) => ({
+				[targetPath]: { $type: 'string', $regex: /\S/ },
+			})),
+		};
 		return text === 'true' ? present : negate(present);
 	}
 	if (field.type === 'workbook_presence' || field.type === 'workbook_text') {

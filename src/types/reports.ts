@@ -69,6 +69,7 @@ export type ReportFieldType =
 	| 'option'
 	| 'boolean'
 	| 'presence'
+	| 'asset_presence'
 	| 'workbook_presence'
 	| 'workbook_text'
 	| 'number'
@@ -78,7 +79,7 @@ export type ReportFieldType =
 	| 'tab'
 	| 'count';
 
-export type ReportField = { type: ReportFieldType; path?: string; options?: readonly string[] };
+export type ReportField = { type: ReportFieldType; path?: string; paths?: readonly string[]; options?: readonly string[] };
 
 export type ReportSection = {
 	path?: string;
@@ -199,7 +200,7 @@ export const REPORT_SECTIONS: Record<string, ReportSection> = {
 			label_type: list,
 			dimensions: text,
 			print_direction: text,
-			has_image: { type: 'presence', path: 'image' },
+			has_image: { type: 'asset_presence', paths: ['image', 'key'] },
 			item_count: itemCount,
 		},
 	},
@@ -213,7 +214,7 @@ export const REPORT_SECTIONS: Record<string, ReportSection> = {
 			description: text,
 			type: text,
 			legend_text: { type: 'list', path: 'legend_items.text' },
-			has_tagged_image: { type: 'presence', path: 'tagged_image' },
+			has_tagged_image: { type: 'asset_presence', paths: ['tagged_image', 'tagged_image_key'] },
 			item_count: itemCount,
 		},
 	},
@@ -228,6 +229,7 @@ export const REPORT_OPERATORS: Record<ReportFieldType, QueryOperator[]> = {
 	option: ['equals', 'not_equals', 'in', 'not_in'],
 	boolean: ['equals', 'not_equals'],
 	presence: ['equals', 'not_equals'],
+	asset_presence: ['equals', 'not_equals'],
 	workbook_presence: ['equals', 'not_equals'],
 	workbook_text: TEXT_OPERATORS,
 	tab: ['equals', 'not_equals'],
