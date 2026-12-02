@@ -13,6 +13,8 @@ jest.mock('../../utils/newsletter/db', () => ({
 	unsubscribeSubscriber: jest.fn(),
 	suppressSubscriber: jest.fn(),
 	getBroadcastDelivery: jest.fn(),
+	claimBroadcastDelivery: jest.fn(),
+	releaseBroadcastDeliveryClaim: jest.fn(),
 	markBroadcastDeliverySent: jest.fn(),
 	incrementBroadcastCounter: jest.fn(),
 }));
@@ -176,6 +178,8 @@ describe('newsletter controllers', () => {
 		dbModule.unsubscribeSubscriber.mockResolvedValue(undefined);
 		dbModule.suppressSubscriber.mockResolvedValue(undefined);
 		dbModule.getBroadcastDelivery.mockResolvedValue(null);
+		dbModule.claimBroadcastDelivery.mockResolvedValue(true);
+		dbModule.releaseBroadcastDeliveryClaim.mockResolvedValue(undefined);
 		dbModule.markBroadcastDeliverySent.mockResolvedValue(true);
 		dbModule.incrementBroadcastCounter.mockResolvedValue(undefined);
 		emailsModule.sendNewsletterEmail.mockResolvedValue(undefined);

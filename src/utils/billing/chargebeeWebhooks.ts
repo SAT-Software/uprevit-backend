@@ -286,7 +286,7 @@ export const syncPastDueFromChargebee = async (subscriptionId: string): Promise<
 	const subscription = await retrieveChargebeeSubscription(subscriptionId);
 	const customerId = account.chargebee?.customerId?.trim() ?? subscription.customer_id;
 	const invoices = customerId
-		? await listChargebeeInvoicesForCustomer(customerId).catch(() => undefined)
+		? await listChargebeeInvoicesForCustomer(customerId)
 		: undefined;
 
 	await applyChargebeeSubscriptionMirror({ account, subscription, invoices });

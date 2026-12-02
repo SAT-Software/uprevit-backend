@@ -41,9 +41,11 @@ export interface NewsletterBroadcastDelivery {
 	slug: string;
 	postSlug: string;
 	email: string;
-	status: 'queued' | 'sent';
+	status: 'queued' | 'sending' | 'sent';
 	updatedAt: string;
 	sentAt?: string;
+	leaseOwner?: string;
+	leaseExpiresAt?: string;
 	expiresAt?: number;
 }
 
@@ -381,6 +383,73 @@ export const markBroadcastDeliveryQueued = async (postSlug: string, email: strin
 	}
 };
 
+export const claimBroadcastDelivery = async (
+	postSlug: string,
+	email: string,
+	leaseOwner: string,
+	nowIso: string,
+	leaseSeconds = 300,
+): Promise<boolean> => {
+	const normalizedEmail = email.trim().toLowerCase();
+	const leaseExpiresAt = new Date(Date.parse(nowIso) + leaseSeconds * 1000).toISOString();
+	try {
+		await docClient.send(
+			new UpdateCommand({
+				TableName: getBroadcastsTableName(),
+				Key: { slug: broadcastDeliveryKey(postSlug, normalizedEmail) },
+				ConditionExpression:
+					'attribute_not_exists(#status) OR #status = :queued OR (#status = :sending AND (attribute_not_exists(leaseExpiresAt) OR leaseExpiresAt <= :now))',
+				UpdateExpression:
+					'SET postSlug = :postSlug, email = :email, #status = :sending, leaseOwner = :owner, leaseExpiresAt = :leaseExpiresAt, updatedAt = :now, expiresAt = if_not_exists(expiresAt, :expiresAt)',
+				ExpressionAttributeNames: { '#status': 'status' },
+				ExpressionAttributeValues: {
+					':postSlug': postSlug,
+					':email': normalizedEmail,
+					':queued': 'queued',
+					':sending': 'sending',
+					':owner': leaseOwner,
+					':leaseExpiresAt': leaseExpiresAt,
+					':now': nowIso,
+					':expiresAt': epochSecondsAfterDays(nowIso, DELIVERY_RETENTION_DAYS),
+				},
+			}),
+		);
+		return true;
+	} catch (error) {
+		if (error instanceof ConditionalCheckFailedException) return false;
+		throw error;
+	}
+};
+
+export const releaseBroadcastDeliveryClaim = async (
+	postSlug: string,
+	email: string,
+	leaseOwner: string,
+	nowIso: string,
+): Promise<void> => {
+	const normalizedEmail = email.trim().toLowerCase();
+	try {
+		await docClient.send(
+			new UpdateCommand({
+				TableName: getBroadcastsTableName(),
+				Key: { slug: broadcastDeliveryKey(postSlug, normalizedEmail) },
+				ConditionExpression: '#status = :sending AND leaseOwner = :owner',
+				UpdateExpression: 'SET #status = :queued, updatedAt = :now REMOVE leaseOwner, leaseExpiresAt',
+				ExpressionAttributeNames: { '#status': 'status' },
+				ExpressionAttributeValues: {
+					':sending': 'sending',
+					':queued': 'queued',
+					':owner': leaseOwner,
+					':now': nowIso,
+				},
+			}),
+		);
+	} catch (error) {
+		if (error instanceof ConditionalCheckFailedException) return;
+		throw error;
+	}
+};
+
 export const markBroadcastDeliverySent = async (postSlug: string, email: string, nowIso: string): Promise<boolean> => {
 	const normalizedEmail = email.trim().toLowerCase();
 	try {
@@ -390,7 +459,7 @@ export const markBroadcastDeliverySent = async (postSlug: string, email: string,
 				Key: { slug: broadcastDeliveryKey(postSlug, normalizedEmail) },
 				ConditionExpression: 'attribute_not_exists(#status) OR #status <> :sent',
 				UpdateExpression:
-					'SET postSlug = :postSlug, email = :email, #status = :sent, sentAt = :now, updatedAt = :now, expiresAt = if_not_exists(expiresAt, :expiresAt)',
+					'SET postSlug = :postSlug, email = :email, #status = :sent, sentAt = :now, updatedAt = :now, expiresAt = if_not_exists(expiresAt, :expiresAt) REMOVE leaseOwner, leaseExpiresAt',
 				ExpressionAttributeNames: { '#status': 'status' },
 				ExpressionAttributeValues: {
 					':postSlug': postSlug,

@@ -78,6 +78,21 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		}
 
 		const updated = await withTransaction(async (txDb, session) => {
+			if (action !== 'remove-contributor') {
+				const editor = await txDb.collection<User>('users').updateOne(
+					{
+						_id: userId,
+						workspaceId: context.workspaceId,
+						status: 'active',
+						userType: { $in: EDITOR_USER_TYPES },
+					},
+					{ $set: { updatedAt: new Date() } },
+					{ session },
+				);
+				if (editor.matchedCount === 0) {
+					throw new LifecycleConflictError('The member must be an active Admin or User in this workspace');
+				}
+			}
 			const txProducts = txDb.collection<Product>('products');
 			const unchanged = await txProducts.updateOne({
 				_id: product._id,

@@ -105,8 +105,17 @@ export const runGlobalSearch = async (db: Db, workspaceId: ObjectId, query: stri
 				mustNot: [{ equals: { path: 'is_archived', value: true } }],
 				textPaths: ['product_description'],
 			}),
+			{
+				$lookup: {
+					from: 'projects',
+					localField: 'project_id',
+					foreignField: '_id',
+					as: 'project',
+					pipeline: [{ $project: { project_name: 1, isArchived: 1 } }],
+				},
+			},
+			{ $match: { 'project.isArchived': { $ne: true } } },
 			limit,
-			nameLookup('projects', 'project_id', 'project', 'project_name'),
 			{ $project: { title: '$product_name', code: '$product_plan_number', meta: { $first: '$project.project_name' } } },
 		]).toArray(),
 		db.collection('projects').aggregate([
