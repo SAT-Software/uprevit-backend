@@ -7,6 +7,7 @@ import {
 	type UsageUnit,
 } from '../../models/billing';
 import { getDb } from '../db';
+import type { User } from '../../models/user';
 import { resolveUsagePeriod } from './billingPeriod';
 import { getBillingAccountByWorkspaceId } from './billingAccounts';
 import {
@@ -35,6 +36,7 @@ export const ensureUsageEventIndexes = async (): Promise<void> => {
 
 export type PeriodUsageTotals = {
 	activeSeats: number;
+	seatClasses: SeatClassCounts;
 	exports: number;
 	uploadBytes: number;
 };
@@ -118,37 +120,63 @@ export const aggregateUsageForPeriod = async ({
 
 	// Match events recorded for this period, or events that occurred within it.
 	// Chargebee term dates can change after events were written, so occurredAt keeps totals accurate.
-	const events = await db.collection<UsageEvent>(USAGE_EVENTS_COLLECTION).find({
-		workspaceId,
-		$or: [
-			{ billingPeriodStart: periodStart, billingPeriodEnd: periodEnd },
-			{ occurredAt: { $gte: periodStart, $lte: periodEnd } },
-		],
-	}).toArray();
-
-	const eventTotals = events.reduce<Omit<PeriodUsageTotals, 'activeSeats'>>(
-		(totals, event) => {
-			if (event.metric === 'completed_export') {
-				totals.exports += event.quantity;
-			} else if (event.metric === 'upload_bytes') {
-				totals.uploadBytes += event.quantity;
-			}
-			return totals;
+	const rows = await db.collection<UsageEvent>(USAGE_EVENTS_COLLECTION).aggregate<{ _id: string; total: number }>([
+		{
+			$match: {
+				workspaceId,
+				$or: [
+					{ billingPeriodStart: periodStart, billingPeriodEnd: periodEnd },
+					{ occurredAt: { $gte: periodStart, $lte: periodEnd } },
+				],
+			},
 		},
-		{ exports: 0, uploadBytes: 0 },
-	);
+		{ $group: { _id: '$metric', total: { $sum: '$quantity' } } },
+	]).toArray();
+	const totalsByMetric = new Map(rows.map((row) => [row._id, row.total]));
+	const eventTotals = {
+		exports: totalsByMetric.get('completed_export') ?? 0,
+		uploadBytes: totalsByMetric.get('upload_bytes') ?? 0,
+	};
 
-	const activeSeats = await countActiveWorkspaceSeats(workspaceId);
+	const seatClasses = await countActiveSeatsByClass(workspaceId);
 
 	return {
-		activeSeats,
+		activeSeats: seatClasses.full,
+		seatClasses,
 		...eventTotals,
 	};
 };
 
-export const countActiveWorkspaceSeats = async (workspaceId: ObjectId): Promise<number> => {
+export type SeatClassCounts = { full: number; approver: number; manager: number };
+export type SeatClass = keyof SeatClassCounts;
+
+export const seatClassForUserType = (userType: User['userType']): SeatClass => {
+	if (userType === 'approver') return 'approver';
+	return userType === null ? 'manager' : 'full';
+};
+
+/**
+ * Counts active members by Seat Class, which comes only from the base User Type: Admin or User is a Full Seat,
+ * Approver an Approver Seat, and no base type (Manager only) a free Manager Seat. Members with no stored User Type count as Full Seats.
+ * @param {ObjectId} workspaceId Workspace id
+ * @return {Promise<SeatClassCounts>} Active members per Seat Class
+ */
+export const countActiveSeatsByClass = async (workspaceId: ObjectId): Promise<SeatClassCounts> => {
 	const db = await getDb();
-	return db.collection('users').countDocuments({ workspaceId, status: 'active' });
+	const rows = await db.collection<User>('users')
+		.aggregate<{ _id: User['userType']; count: number }>([
+			{ $match: { workspaceId, status: 'active' } },
+			{
+				$group: {
+					_id: { $cond: [{ $eq: [{ $type: '$userType' }, 'missing'] }, 'user', '$userType'] },
+					count: { $sum: 1 },
+				},
+			},
+		])
+		.toArray();
+	const counts: SeatClassCounts = { full: 0, approver: 0, manager: 0 };
+	for (const { _id: userType, count } of rows) counts[seatClassForUserType(userType)] += count;
+	return counts;
 };
 
 export const recordCompletedExport = async ({

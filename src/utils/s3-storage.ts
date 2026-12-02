@@ -2,6 +2,7 @@ import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCom
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { ObjectId } from "mongodb";
 import crypto from "node:crypto";
+import { WORKFLOW_ATTACHMENT_MAX_BYTES } from "../models/workflowDiscussion";
 
 export type TenantUploadSigningOptions = {
 	workspaceId: string | ObjectId;
@@ -47,6 +48,15 @@ export const client = new S3Client({ region });
 
 export type UploadScope = "workspace-assets" | "product-assets" | "source-files" | "workflow-attachments";
 
+export const UPLOAD_URL_EXPIRES_IN_SECONDS = 3600;
+
+export const UPLOAD_MAX_BYTES: Record<UploadScope, number> = {
+	"workspace-assets": 10 * 1024 * 1024,
+	"product-assets": 25 * 1024 * 1024,
+	"source-files": 100 * 1024 * 1024,
+	"workflow-attachments": WORKFLOW_ATTACHMENT_MAX_BYTES,
+};
+
 type CreatePresignedUploadOptions = {
 	workspaceId?: string;
 	productId?: string;
@@ -54,10 +64,13 @@ type CreatePresignedUploadOptions = {
 	userId?: string;
 	uploadScope?: UploadScope;
 	pendingOwnerId?: string;
+	sizeBytes: number;
 };
 
 export const workflowAttachmentKeyPrefix = (workspaceId: string, workflowId: string, userId: string) =>
 	`uploads/${workspaceId}/workflow/${workflowId}/${userId}/`;
+
+export const sourceFileKeyPrefix = (workspaceId: string | ObjectId) => `uploads/${workspaceId.toString()}/source-files/`;
 
 const sanitizeFilename = (filename: string): string => filename.replace(/[^a-zA-Z0-9._-]/g, "_");
 
@@ -71,7 +84,7 @@ export const buildUploadKey = ({
 	userId,
 	uploadScope = "workspace-assets",
 	pendingOwnerId,
-}: CreatePresignedUploadOptions & { filename: string }): string => {
+}: Omit<CreatePresignedUploadOptions, "sizeBytes"> & { filename: string }): string => {
 	const uniqueFilename = buildUniqueFilename(filename);
 
 	if (uploadScope === "workflow-attachments" && workspaceId && workflowId && userId) {
@@ -79,7 +92,7 @@ export const buildUploadKey = ({
 	}
 
 	if (uploadScope === "source-files" && workspaceId) {
-		return `uploads/${workspaceId}/source-files/${uniqueFilename}`;
+		return `${sourceFileKeyPrefix(workspaceId)}${uniqueFilename}`;
 	}
 
 	if (uploadScope === "product-assets" && workspaceId && productId) {
@@ -100,7 +113,7 @@ export const buildUploadKey = ({
 export const createPresignedUrl = async (
 	filename: string,
 	contentType: string,
-	options: CreatePresignedUploadOptions = {},
+	options: CreatePresignedUploadOptions,
 ) => {
 	const key = buildUploadKey({ filename, ...options });
 
@@ -108,11 +121,15 @@ export const createPresignedUrl = async (
 		Bucket: uploadsBucket,
 		Key: key,
 		ContentType: contentType,
+		ContentLength: options.sizeBytes,
 		// Workflow attachments are part of discussion history, so the signed URL can create the object but never replace it.
 		...(options.uploadScope === "workflow-attachments" ? { IfNoneMatch: "*" } : {}),
 	});
 
-	const uploadUrl = await getSignedUrl(client, command, { expiresIn: 3600 });
+	const uploadUrl = await getSignedUrl(client, command, {
+		expiresIn: UPLOAD_URL_EXPIRES_IN_SECONDS,
+		signableHeaders: new Set(["content-type"]),
+	});
 
 	return {uploadUrl, key};
 };
@@ -191,12 +208,17 @@ export const createPresignedGetUrl = async (
 export const headUploadObject = async (key: string) => {
 	try {
 		const head = await client.send(new HeadObjectCommand({ Bucket: uploadsBucket, Key: key }));
-		return { contentType: head.ContentType ?? "", sizeBytes: head.ContentLength ?? 0 };
+		return { contentType: head.ContentType ?? "", sizeBytes: head.ContentLength ?? 0, lastModified: head.LastModified };
 	} catch (error) {
 		const status = error instanceof S3ServiceException ? error.$metadata.httpStatusCode : undefined;
 		if (status === 403 || status === 404) return null;
 		throw error;
 	}
+};
+
+export const readUploadObjectPrefix = async (key: string, length = 16): Promise<Uint8Array | null> => {
+	const object = await client.send(new GetObjectCommand({ Bucket: uploadsBucket, Key: key, Range: `bytes=0-${length - 1}` }));
+	return (await object.Body?.transformToByteArray()) ?? null;
 };
 
 export const deleteObjectByKey = async (key: string) => {
@@ -506,6 +528,21 @@ export const normalizePersistedAssetReference = (
 	if (keyFromRawText) return keyFromRawText;
 
 	return trimmed;
+};
+
+export const toPersistedUploadKey = (value: unknown): string | undefined => {
+	if (value === undefined) return undefined;
+	const reference = normalizePersistedAssetReference(value);
+	return reference.startsWith("uploads/") ? reference : "";
+};
+
+export const withPersistedUploadKeys = <T extends object>(item: T, fields: readonly string[]): T => {
+	const source = item as Record<string, unknown>;
+	const sanitized = { ...source };
+	for (const field of fields) {
+		if (field in source) sanitized[field] = toPersistedUploadKey(source[field]);
+	}
+	return sanitized as T;
 };
 
 export const enrichUsersWithProfileAvatarUrls = async <T extends UserAvatarShape>(

@@ -3,6 +3,7 @@ import { validateMissingFields, validateObjectIds, validateTab } from '../../../
 import { ResponseWrapper } from '../../../utils/responseWrapper';
 import { labelComponent } from '../../../types/products/label-components';
 import { ObjectId } from 'mongodb';
+import { toPersistedUploadKey, withPersistedUploadKeys } from '../../../utils/s3-storage';
 
 type LabelComponentReturn = {
 	updateQuery: Record<string, unknown>;
@@ -42,7 +43,7 @@ export function addLabelComponent(
 		}
 
 		const componentsWithIds = newLabelComponentsData.map(component => ({
-			...component,
+			...withPersistedUploadKeys(component, ['image', 'key']),
 			_id: new ObjectId(),
 		}));
 
@@ -98,7 +99,7 @@ export function updateLabelComponent(
 
 		const updateQuery = {
 			$set: {
-				'label_components.data.$[elem].image': updatedLabelComponent.image,
+				'label_components.data.$[elem].image': toPersistedUploadKey(updatedLabelComponent.image),
 				'label_components.data.$[elem].dimensions': updatedLabelComponent.dimensions,
 				'label_components.data.$[elem].label_type': updatedLabelComponent.label_type,
 				'label_components.data.$[elem].component_number': updatedLabelComponent.component_number,
@@ -110,7 +111,7 @@ export function updateLabelComponent(
 					'label_components.data.$[elem].print_direction': updatedLabelComponent.print_direction,
 				}),
 				...(updatedLabelComponent.key !== undefined && {
-					'label_components.data.$[elem].key': updatedLabelComponent.key,
+					'label_components.data.$[elem].key': toPersistedUploadKey(updatedLabelComponent.key),
 				}),
 			},
 			arrayFilters: [{ 'elem._id': new ObjectId(updatedLabelComponent.id) }],
@@ -132,7 +133,6 @@ export function updateLabelComponent(
 		};
 	}
 }
-
 
 /**
  * Handles the update of an existing label component.
@@ -180,43 +180,6 @@ export function deleteLabelComponent(
 			updateQuery: {},
 			updatedData: {} as labelComponent,
 			error: ResponseWrapper.internalServerError('Failed to update label component'),
-		};
-	}
-}
-
-/**
- * Handles the update of compliance information tab completion status.
- * @param {UpdateComplianceTabCompletionData} inputData - The data object containing the tab completion status.
- * @param {string} tab - The current tab being updated.
- * @param {string} action - The action being performed.
- * @return {LabelComponentReturn} An object containing the update query, updated data, and any validation error.
- */
-export function updateLabelComponentTabCompletion(
-	inputData: { tab_completed: boolean },
-	tab: string,
-	action: string,
-): Omit<LabelComponentReturn, 'updatedData'> & { updatedData: { tab_completed: boolean } } {
-	try {
-		const isValidatedTabLabelComponent = validateTab(tab, 'label-components', action);
-		if (isValidatedTabLabelComponent) throw new Error(isValidatedTabLabelComponent.body);
-
-		if (typeof inputData.tab_completed !== 'boolean') throw new Error('tab_completed must be a boolean value.');
-
-		const updateQuery = { $set: { 'label_components.tab_completed': inputData.tab_completed } };
-		const updatedData = { tab_completed: inputData.tab_completed };
-
-		return { updateQuery, updatedData, error: null };
-	} catch (error) {
-		if (error instanceof Error)
-			return {
-				updateQuery: {},
-				updatedData: { tab_completed: false },
-				error: ResponseWrapper.badRequest(error.message),
-			};
-		return {
-			updateQuery: {},
-			updatedData: { tab_completed: false },
-			error: ResponseWrapper.internalServerError('Failed to update label component tab completion'),
 		};
 	}
 }

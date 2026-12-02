@@ -83,6 +83,14 @@ Parameters:
     Type: String
     Description: "Chargebee item price ID for the yearly seat add-on"
     Default: ""
+  ChargebeeApproverSeatAddonItemPriceIdMonthly:
+    Type: String
+    Description: "Chargebee item price ID for the monthly Approver seat add-on"
+    Default: ""
+  ChargebeeApproverSeatAddonItemPriceIdYearly:
+    Type: String
+    Description: "Chargebee item price ID for the yearly Approver seat add-on"
+    Default: ""
   ChargebeeSsoAddonItemPriceId:
     Type: String
     Description: "Legacy Chargebee SSO add-on item price ID(s); comma-separated or use monthly/yearly params"
@@ -128,32 +136,59 @@ Parameters:
     Type: String
     Description: "Comma-separated frontend origins (no spaces) allowed to upload support screenshots, e.g. https://app.uprevit.com; empty blocks browser uploads"
     Default: ""
-
-# ──────────────────────────────────────────────────────────────────────────
-# TOP-LEVEL METADATA  – YAML anchor for the build recipe
-# ──────────────────────────────────────────────────────────────────────────
-Metadata:
-  # Common part that never changes
-  EsbuildBase: &EsbuildBase
-    BuildMethod: esbuild
-
-  # Common BuildProperties (minus EntryPoints)
-  EsbuildProps: &EsbuildProps
-    Minify: true
-    Target: es2020
-    Sourcemap: true
+  ContactToEmail:
+    Type: String
+    Description: "Destination email address for marketing contact form submissions"
+    Default: "contact@uprevit.com"
+  ContactAllowedOrigins:
+    Type: String
+    Description: "Comma-separated frontend origins allowed to submit the contact form, e.g. https://uprevit.com,https://www.uprevit.com"
+    Default: ""
+  TurnstileSecretParam:
+    Type: String
+    Description: "SSM Parameter Store path (SecureString) for the Cloudflare Turnstile secret key, e.g. /uprevit/prod/contact/turnstile-secret"
+    Default: ""
+  NewsletterFromAddress:
+    Type: String
+    Description: "SES sender for blog newsletter emails, e.g. Uprevit Blog <blog@updates.uprevit.com>"
+    Default: "Uprevit Blog <blog@updates.uprevit.com>"
+  NewsletterReplyToAddress:
+    Type: String
+    Description: "Reply-To email address for blog newsletter emails"
+    Default: "contact@uprevit.com"
+  NewsletterSiteBaseUrl:
+    Type: String
+    Description: "Public marketing site base URL used for blog newsletter confirm/unsubscribe links, e.g. https://www.uprevit.com"
+    Default: ""
+  NewsletterAllowedOrigins:
+    Type: String
+    Description: "Comma-separated frontend origins allowed to call newsletter endpoints; falls back to ContactAllowedOrigins when empty"
+    Default: ""
+  NewsletterTurnstileSecretParam:
+    Type: String
+    Description: "SSM Parameter Store path (SecureString) for the blog newsletter Cloudflare Turnstile secret key"
+    Default: ""
+  NewsletterTokenSecretParam:
+    Type: String
+    Description: "SSM Parameter Store path (SecureString) for the HMAC signing secret for blog newsletter confirm/unsubscribe tokens"
+    Default: ""
+  NewsletterPhysicalAddress:
+    Type: String
+    Description: "Physical mailing address displayed in blog newsletter email footers"
+    Default: "Magarpatta Road, Hadapsar, Pune - 411028"
 
 # More info about Globals: https://github.com/awslabs/serverless-application-model/blob/master/docs/globals.rst
 Globals:
   Function:
     Timeout: 120
     MemorySize: 512
-    Runtime: nodejs22.x
+    Runtime: nodejs24.x
     Architectures:
       - x86_64
     Tracing: Active
     Environment:
       Variables:
+        NODE_OPTIONS: --enable-source-maps
         MONGODB_URI: !Ref MongoDbUri
         DB_NAME: !Ref DbName
         USER_POOL_ID: !Ref UserPoolId
@@ -162,16 +197,6 @@ Globals:
         EXPORTS_BUCKET: !Ref ExportsBucket
         STANDARD_SYMBOLS_BUCKET: !Ref StandardSymbolsBucket
         DOCUMENTATION_FILES_BUCKET: !Ref DocumentationFilesBucket
-        CHARGEBEE_SITE: !Ref ChargebeeSite
-        CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-        CHARGEBEE_WEBHOOK_USERNAME: !Ref ChargebeeWebhookUsername
-        CHARGEBEE_WEBHOOK_PASSWORD: !Ref ChargebeeWebhookPassword
-        CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
-        CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
-        CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
-        CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
-        CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
-        CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
         SES_FROM_ADDRESS: !Ref SesFromAddress
         APP_BASE_URL: !Ref AppBaseUrl
         MONITORING_STACK: !If [HasMonitoringAlerts, !Ref AWS::StackName, ""]
@@ -184,6 +209,27 @@ Globals:
   Api:
     TracingEnabled: true
     MinimumCompressionSize: 1024
+    MethodSettings:
+      - ResourcePath: "/*"
+        HttpMethod: "*"
+        ThrottlingRateLimit: 50
+        ThrottlingBurstLimit: 100
+      - ResourcePath: "/contact"
+        HttpMethod: "POST"
+        ThrottlingRateLimit: 2
+        ThrottlingBurstLimit: 5
+      - ResourcePath: "/newsletter/subscribe"
+        HttpMethod: "POST"
+        ThrottlingRateLimit: 2
+        ThrottlingBurstLimit: 5
+      - ResourcePath: "/newsletter/confirm"
+        HttpMethod: "POST"
+        ThrottlingRateLimit: 5
+        ThrottlingBurstLimit: 10
+      - ResourcePath: "/newsletter/unsubscribe"
+        HttpMethod: "POST"
+        ThrottlingRateLimit: 5
+        ThrottlingBurstLimit: 10
 
 Conditions:
   HasExportJobQueueUrl: !Not [!Equals [!Ref ExportJobQueueUrl, ""]]
@@ -191,26 +237,13 @@ Conditions:
   HasSupportReviewerEmailsParam: !Not [!Equals [!Ref SupportReviewerEmailsParam, ""]]
   HasPosthogSupportSecretParam: !Not [!Equals [!Ref PosthogSupportSecretParam, ""]]
   HasSupportAttachmentsAllowedOrigins: !Not [!Equals [!Ref SupportAttachmentsAllowedOrigins, ""]]
+  HasTurnstileSecretParam: !Not [!Equals [!Ref TurnstileSecretParam, ""]]
+  HasNewsletterTurnstileSecretParam: !Not [!Equals [!Ref NewsletterTurnstileSecretParam, ""]]
+  HasNewsletterTokenSecretParam: !Not [!Equals [!Ref NewsletterTokenSecretParam, ""]]
   HasMonitoringAlerts: !Not [!Equals [!Ref MonitoringAlertEmail, ""]]
+  IsProdStack: !Equals [!Ref AWS::StackName, "uprevit-prod"]
 
 Resources:
-  HelloWorldFunction:
-    Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
-    Properties:
-      CodeUri: src/
-      Handler: app.lambdaHandler
-      Events:
-        HelloWorld:
-          Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
-          Properties:
-            Path: /hello
-            Method: get
-    Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [app.ts]
-
   HealthFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -225,10 +258,386 @@ Resources:
             Path: /health
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/health/getHealth.ts]
+      BuildMethod: makefile
+
+  ContactSubmitFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/contact/submitContact.lambdaHandler
+      Timeout: 15
+      MemorySize: 256
+      Environment:
+        Variables:
+          CONTACT_TO_EMAIL: !Ref ContactToEmail
+          CONTACT_ALLOWED_ORIGINS: !Ref ContactAllowedOrigins
+          TURNSTILE_SECRET_PARAM: !Ref TurnstileSecretParam
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - ses:SendEmail
+              Resource: !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*"
+        - !If
+          - HasTurnstileSecretParam
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TurnstileSecretParam}"
+          - !Ref AWS::NoValue
+      Events:
+        SubmitContact:
+          Type: Api
+          Properties:
+            Path: /contact
+            Method: post
+    Metadata:
+      BuildMethod: makefile
+
+  # ──────────────────────────────────────────────────────────────────────────
+  # BLOG NEWSLETTER
+  # ──────────────────────────────────────────────────────────────────────────
+  NewsletterSubscribersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-newsletter-subscribers"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: email
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+        - AttributeName: updatedAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: email
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: pendingExpiresAt
+        Enabled: true
+      GlobalSecondaryIndexes:
+        - IndexName: StatusIndex
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: updatedAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  NewsletterBroadcastsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-newsletter-broadcasts"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: slug
+          AttributeType: S
+      KeySchema:
+        - AttributeName: slug
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+
+  NewsletterRateLimitsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-newsletter-rate-limits"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+
+  NewsletterBroadcastDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-newsletter-broadcast-dlq"
+      MessageRetentionPeriod: 1209600
+
+  NewsletterBroadcastQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-newsletter-broadcast-queue"
+      VisibilityTimeout: 240
+      ReceiveMessageWaitTimeSeconds: 20
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt NewsletterBroadcastDLQ.Arn
+        maxReceiveCount: 4
+
+  NewsletterFeedbackTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "${AWS::StackName}-newsletter-ses-feedback"
+
+  NewsletterConfigurationSet:
+    Type: AWS::SES::ConfigurationSet
+    Properties:
+      Name: !Sub "${AWS::StackName}-newsletter"
+
+  NewsletterFeedbackTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - !Ref NewsletterFeedbackTopic
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowSesPublishNewsletterFeedback
+            Effect: Allow
+            Principal:
+              Service: ses.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref NewsletterFeedbackTopic
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/${AWS::StackName}-newsletter"
+
+  NewsletterFeedbackEventDestination:
+    Type: AWS::SES::ConfigurationSetEventDestination
+    DependsOn: NewsletterFeedbackTopicPolicy
+    Properties:
+      ConfigurationSetName: !Ref NewsletterConfigurationSet
+      EventDestination:
+        Name: BounceAndComplaintToSns
+        Enabled: true
+        MatchingEventTypes:
+          - bounce
+          - complaint
+        SnsDestination:
+          TopicARN: !Ref NewsletterFeedbackTopic
+
+  NewsletterSubscribeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/newsletter/subscribeNewsletter.lambdaHandler
+      Timeout: 15
+      MemorySize: 256
+      Environment:
+        Variables:
+          CONTACT_ALLOWED_ORIGINS: !Ref ContactAllowedOrigins
+          NEWSLETTER_ALLOWED_ORIGINS: !Ref NewsletterAllowedOrigins
+          NEWSLETTER_FROM_ADDRESS: !Ref NewsletterFromAddress
+          NEWSLETTER_REPLY_TO_ADDRESS: !Ref NewsletterReplyToAddress
+          NEWSLETTER_SITE_BASE_URL: !Ref NewsletterSiteBaseUrl
+          NEWSLETTER_TURNSTILE_SECRET_PARAM: !Ref NewsletterTurnstileSecretParam
+          NEWSLETTER_TOKEN_SECRET_PARAM: !Ref NewsletterTokenSecretParam
+          NEWSLETTER_PHYSICAL_ADDRESS: !Ref NewsletterPhysicalAddress
+          NEWSLETTER_SUBSCRIBERS_TABLE: !Ref NewsletterSubscribersTable
+          NEWSLETTER_RATE_LIMITS_TABLE: !Ref NewsletterRateLimitsTable
+          NEWSLETTER_CONFIGURATION_SET: !Ref NewsletterConfigurationSet
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt NewsletterSubscribersTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+              Resource: !GetAtt NewsletterRateLimitsTable.Arn
+            - Effect: Allow
+              Action:
+                - ses:SendEmail
+              Resource:
+                - !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*"
+                - !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/${AWS::StackName}-newsletter"
+        - !If
+          - HasNewsletterTurnstileSecretParam
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${NewsletterTurnstileSecretParam}"
+          - !Ref AWS::NoValue
+        - !If
+          - HasNewsletterTokenSecretParam
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${NewsletterTokenSecretParam}"
+          - !Ref AWS::NoValue
+      Events:
+        SubscribeNewsletter:
+          Type: Api
+          Properties:
+            Path: /newsletter/subscribe
+            Method: post
+    Metadata:
+      BuildMethod: makefile
+
+  NewsletterConfirmFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/newsletter/confirmNewsletter.lambdaHandler
+      Timeout: 15
+      MemorySize: 256
+      Environment:
+        Variables:
+          CONTACT_ALLOWED_ORIGINS: !Ref ContactAllowedOrigins
+          NEWSLETTER_ALLOWED_ORIGINS: !Ref NewsletterAllowedOrigins
+          NEWSLETTER_TOKEN_SECRET_PARAM: !Ref NewsletterTokenSecretParam
+          NEWSLETTER_SUBSCRIBERS_TABLE: !Ref NewsletterSubscribersTable
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt NewsletterSubscribersTable.Arn
+        - !If
+          - HasNewsletterTokenSecretParam
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${NewsletterTokenSecretParam}"
+          - !Ref AWS::NoValue
+      Events:
+        ConfirmNewsletter:
+          Type: Api
+          Properties:
+            Path: /newsletter/confirm
+            Method: post
+    Metadata:
+      BuildMethod: makefile
+
+  NewsletterUnsubscribeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/newsletter/unsubscribeNewsletter.lambdaHandler
+      Timeout: 15
+      MemorySize: 256
+      Environment:
+        Variables:
+          CONTACT_ALLOWED_ORIGINS: !Ref ContactAllowedOrigins
+          NEWSLETTER_ALLOWED_ORIGINS: !Ref NewsletterAllowedOrigins
+          NEWSLETTER_TOKEN_SECRET_PARAM: !Ref NewsletterTokenSecretParam
+          NEWSLETTER_SUBSCRIBERS_TABLE: !Ref NewsletterSubscribersTable
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+              Resource: !GetAtt NewsletterSubscribersTable.Arn
+        - !If
+          - HasNewsletterTokenSecretParam
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${NewsletterTokenSecretParam}"
+          - !Ref AWS::NoValue
+      Events:
+        UnsubscribeNewsletter:
+          Type: Api
+          Properties:
+            Path: /newsletter/unsubscribe
+            Method: post
+    Metadata:
+      BuildMethod: makefile
+
+  NewsletterBroadcastWorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/newsletter/processBroadcast.lambdaHandler
+      Timeout: 120
+      MemorySize: 256
+      Environment:
+        Variables:
+          NEWSLETTER_FROM_ADDRESS: !Ref NewsletterFromAddress
+          NEWSLETTER_REPLY_TO_ADDRESS: !Ref NewsletterReplyToAddress
+          NEWSLETTER_SITE_BASE_URL: !Ref NewsletterSiteBaseUrl
+          NEWSLETTER_API_BASE_URL: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod"
+          NEWSLETTER_TOKEN_SECRET_PARAM: !Ref NewsletterTokenSecretParam
+          NEWSLETTER_PHYSICAL_ADDRESS: !Ref NewsletterPhysicalAddress
+          NEWSLETTER_SUBSCRIBERS_TABLE: !Ref NewsletterSubscribersTable
+          NEWSLETTER_BROADCASTS_TABLE: !Ref NewsletterBroadcastsTable
+          NEWSLETTER_CONFIGURATION_SET: !Ref NewsletterConfigurationSet
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - sqs:ReceiveMessage
+                - sqs:DeleteMessage
+                - sqs:GetQueueAttributes
+                - sqs:ChangeMessageVisibility
+              Resource: !GetAtt NewsletterBroadcastQueue.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+              Resource: !GetAtt NewsletterSubscribersTable.Arn
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt NewsletterBroadcastsTable.Arn
+            - Effect: Allow
+              Action:
+                - ses:SendEmail
+              Resource:
+                - !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*"
+                - !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/${AWS::StackName}-newsletter"
+        - !If
+          - HasNewsletterTokenSecretParam
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${NewsletterTokenSecretParam}"
+          - !Ref AWS::NoValue
+      Events:
+        NewsletterBroadcastQueueEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt NewsletterBroadcastQueue.Arn
+            BatchSize: 5
+            ScalingConfig:
+              MaximumConcurrency: 2
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+    Metadata:
+      BuildMethod: makefile
+
+  NewsletterFeedbackFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/newsletter/handleSesFeedback.lambdaHandler
+      Timeout: 30
+      MemorySize: 256
+      Environment:
+        Variables:
+          NEWSLETTER_SUBSCRIBERS_TABLE: !Ref NewsletterSubscribersTable
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+              Resource: !GetAtt NewsletterSubscribersTable.Arn
+      Events:
+        NewsletterFeedbackEvent:
+          Type: SNS
+          Properties:
+            Topic: !Ref NewsletterFeedbackTopic
+    Metadata:
+      BuildMethod: makefile
 
   # ──────────────────────────────────────────────────────────────────────────
   # USERS
@@ -238,6 +647,20 @@ Resources:
     Properties:
       CodeUri: src/
       Handler: controllers/users/createUser.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+            - Effect: Allow
+              Action:
+                - cognito-idp:AdminGetUser
+              Resource: !Sub "arn:aws:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${UserPoolId}"
       Events:
         CreateUser:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -245,10 +668,7 @@ Resources:
             Path: /users
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/users/createUser.ts]
+      BuildMethod: makefile
 
   GetUserFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
@@ -268,16 +688,23 @@ Resources:
             Path: /users/{id}
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/users/getUser.ts]
+      BuildMethod: makefile
 
   UpdateUserFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
     Properties:
       CodeUri: src/
       Handler: controllers/users/updateUser.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
       Events:
         UpdateUser:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -285,10 +712,7 @@ Resources:
             Path: /users
             Method: put
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/users/updateUser.ts]
+      BuildMethod: makefile
 
   DeleteUserFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
@@ -316,10 +740,40 @@ Resources:
             Path: /users/{id}
             Method: delete
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/users/deleteUser.ts]
+      BuildMethod: makefile
+
+  UpdateUserAccessFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/users/updateUserAccess.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - cognito-idp:AdminAddUserToGroup
+                - cognito-idp:AdminRemoveUserFromGroup
+              Resource: !Sub "arn:aws:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${UserPoolId}"
+      Events:
+        UpdateUserAccess:
+          Type: Api
+          Properties:
+            Path: /users/{id}/access
+            Method: patch
+    Metadata:
+      BuildMethod: makefile
 
   GetAllUsersByWorkspaceFunction:
     Type: AWS::Serverless::Function
@@ -339,10 +793,7 @@ Resources:
             Path: /users/workspace
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/users/getAllUsersByWorkspace.ts]
+      BuildMethod: makefile
 
   # ──────────────────────────────────────────────────────────────────────────
   # ONBOARDING
@@ -352,6 +803,18 @@ Resources:
     Properties:
       CodeUri: src/
       Handler: controllers/onboarding/adminOnboardingCreateWorkspace.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Policies:
         - Statement:
             - Effect: Allow
@@ -373,24 +836,35 @@ Resources:
             Path: /onboarding/admin/workspace
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/onboarding/adminOnboardingCreateWorkspace.ts]
+      BuildMethod: makefile
 
   InviteNewUserByAdminFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/onboarding/InviteNewUserByAdmin.handler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Policies:
         - Statement:
             - Effect: Allow
               Action:
                 - cognito-idp:AdminGetUser
                 - cognito-idp:AdminCreateUser
+                - cognito-idp:AdminDeleteUser
                 - cognito-idp:AdminUpdateUserAttributes
                 - cognito-idp:AdminAddUserToGroup
+                - cognito-idp:AdminRemoveUserFromGroup
               Resource: !Sub "arn:aws:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${UserPoolId}"
       Events:
         InviteNewUserByAdmin:
@@ -399,21 +873,36 @@ Resources:
             Path: /invites/workspace/{workspaceId}
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/onboarding/InviteNewUserByAdmin.ts]
+      BuildMethod: makefile
 
   OnboardAndUpdateInvitedUserFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/onboarding/onboardAndUpdateInvitedUser.handler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Policies:
         - Statement:
             - Effect: Allow
               Action:
+                - s3:GetObject
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+            - Effect: Allow
+              Action:
                 - cognito-idp:AdminUpdateUserAttributes
+                - cognito-idp:AdminAddUserToGroup
+                - cognito-idp:AdminRemoveUserFromGroup
               Resource: !Sub "arn:aws:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${UserPoolId}"
       Events:
         OnboardAndUpdateInvitedUser:
@@ -422,31 +911,11 @@ Resources:
             Path: /onboarding/user
             Method: put
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/onboarding/onboardAndUpdateInvitedUser.ts]
+      BuildMethod: makefile
 
   # ──────────────────────────────────────────────────────────────────────────
   # WORKSPACES
   # ──────────────────────────────────────────────────────────────────────────
-  CreateWorkspaceFunction:
-    Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
-    Properties:
-      CodeUri: src/
-      Handler: controllers/workspaces/createWorkspace.lambdaHandler
-      Events:
-        CreateWorkspace:
-          Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
-          Properties:
-            Path: /workspace
-            Method: post
-    Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workspaces/createWorkspace.ts]
-
   GetWorkspaceFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
     Properties:
@@ -465,16 +934,23 @@ Resources:
             Path: /workspace/{id}
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workspaces/getWorkspace.ts]
+      BuildMethod: makefile
 
   UpdateWorkspaceFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
     Properties:
       CodeUri: src/
       Handler: controllers/workspaces/updateWorkspace.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
       Events:
         UpdateWorkspace:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -482,10 +958,7 @@ Resources:
             Path: /workspace
             Method: put
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workspaces/updateWorkspace.ts]
+      BuildMethod: makefile
 
   # ──────────────────────────────────────────────────────────────────────────
   # DEPARTMENTS
@@ -495,6 +968,16 @@ Resources:
     Properties:
       CodeUri: src/
       Handler: controllers/departments/createDepartment.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
       Events:
         CreateDepartment:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -502,10 +985,7 @@ Resources:
             Path: /departments
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/departments/createDepartment.ts]
+      BuildMethod: makefile
 
   GetDepartmentFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
@@ -525,10 +1005,7 @@ Resources:
             Path: /departments/{id}
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/departments/getDepartment.ts]
+      BuildMethod: makefile
 
   GetAllDepartmentsFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-0-31.md#awsserverlessfunction
@@ -548,16 +1025,37 @@ Resources:
             Path: /departments
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/departments/getAllDepartments.ts]
+      BuildMethod: makefile
+
+  GlobalSearchFunction:
+    Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
+    Properties:
+      CodeUri: src/
+      Handler: controllers/search/globalSearch.lambdaHandler
+      Events:
+        GlobalSearch:
+          Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
+          Properties:
+            Path: /global-search
+            Method: get
+    Metadata:
+      BuildMethod: makefile
 
   UpdateDepartmentFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
     Properties:
       CodeUri: src/
       Handler: controllers/departments/updateDepartment.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
       Events:
         UpdateDepartment:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -565,10 +1063,7 @@ Resources:
             Path: /departments
             Method: put
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/departments/updateDepartment.ts]
+      BuildMethod: makefile
 
   ArchiveDepartmentFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
@@ -582,10 +1077,7 @@ Resources:
             Path: /departments/{id}
             Method: patch
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/departments/archiveDepartment.ts]
+      BuildMethod: makefile
 
   # ──────────────────────────────────────────────────────────────────────────
   # PROJECTS
@@ -596,6 +1088,16 @@ Resources:
     Properties:
       CodeUri: src/
       Handler: controllers/projects/createProject.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
       Events:
         CreateProject:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -603,16 +1105,23 @@ Resources:
             Path: /projects
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/projects/createProject.ts]
+      BuildMethod: makefile
 
   UpdateProjectFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
     Properties:
       CodeUri: src/
       Handler: controllers/projects/updateProject.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
       Events:
         UpdateProject:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -620,10 +1129,7 @@ Resources:
             Path: /projects
             Method: put
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/projects/updateProject.ts]
+      BuildMethod: makefile
 
   GetAllProjectsFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
@@ -643,10 +1149,7 @@ Resources:
             Path: /projects
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/projects/getAllProjects.ts]
+      BuildMethod: makefile
 
   GetProjectFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
@@ -666,10 +1169,7 @@ Resources:
             Path: /projects/{id}
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/projects/getProject.ts]
+      BuildMethod: makefile
 
   ArchiveProjectFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
@@ -683,10 +1183,7 @@ Resources:
             Path: /projects/{id}
             Method: patch
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/projects/archiveProject.ts]
+      BuildMethod: makefile
 
   # ──────────────────────────────────────────────────────────────────────────
   # PRODUCTS
@@ -704,10 +1201,7 @@ Resources:
             Path: /products
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/products/createProduct.ts]
+      BuildMethod: makefile
 
   CheckProductImportFunction:
     Type: AWS::Serverless::Function
@@ -721,10 +1215,7 @@ Resources:
             Path: /products/import/check
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/products/checkProductImport.ts]
+      BuildMethod: makefile
 
   ImportProductsFunction:
     Type: AWS::Serverless::Function
@@ -738,10 +1229,7 @@ Resources:
             Path: /products/import
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/products/importProducts.ts]
+      BuildMethod: makefile
 
   GetAllProductsFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
@@ -761,10 +1249,7 @@ Resources:
             Path: /products
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/products/getAllProducts.ts]
+      BuildMethod: makefile
 
   UpdateProductFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
@@ -784,10 +1269,7 @@ Resources:
             Path: /products/{productId}
             Method: patch
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/products/updateProduct.ts]
+      BuildMethod: makefile
 
   UpdateProductTeamFunction:
     Type: AWS::Serverless::Function
@@ -807,10 +1289,7 @@ Resources:
             Path: /products/{productId}/team
             Method: patch
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/products/updateProductTeam.ts]
+      BuildMethod: makefile
 
   # ──────────────────────────────────────────────────────────────────────────
   # NOTIFICATIONS
@@ -827,10 +1306,7 @@ Resources:
             Path: /notifications
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/notifications/getNotifications.ts]
+      BuildMethod: makefile
 
   MarkNotificationsReadFunction:
     Type: AWS::Serverless::Function
@@ -844,10 +1320,7 @@ Resources:
             Path: /notifications/read
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/notifications/markNotificationsRead.ts]
+      BuildMethod: makefile
 
   # ──────────────────────────────────────────────────────────────────────────
   # WORKFLOWS
@@ -864,10 +1337,7 @@ Resources:
             Path: /workflows
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workflows/createWorkflow.ts]
+      BuildMethod: makefile
 
   GetAllWorkflowsFunction:
     Type: AWS::Serverless::Function
@@ -881,10 +1351,7 @@ Resources:
             Path: /workflows
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workflows/getAllWorkflows.ts]
+      BuildMethod: makefile
 
   QueryWorkflowsFunction:
     Type: AWS::Serverless::Function
@@ -898,10 +1365,7 @@ Resources:
             Path: /workflows/query
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workflows/queryWorkflows.ts]
+      BuildMethod: makefile
 
   GetWorkflowFunction:
     Type: AWS::Serverless::Function
@@ -921,10 +1385,7 @@ Resources:
             Path: /workflows/{workflowId}
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workflows/getWorkflow.ts]
+      BuildMethod: makefile
 
   UpdateWorkflowFunction:
     Type: AWS::Serverless::Function
@@ -938,10 +1399,7 @@ Resources:
             Path: /workflows/{workflowId}
             Method: patch
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workflows/updateWorkflow.ts]
+      BuildMethod: makefile
 
   DeleteWorkflowFunction:
     Type: AWS::Serverless::Function
@@ -955,10 +1413,7 @@ Resources:
             Path: /workflows/{workflowId}
             Method: delete
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workflows/deleteWorkflow.ts]
+      BuildMethod: makefile
 
   GetWorkflowReadinessFunction:
     Type: AWS::Serverless::Function
@@ -972,10 +1427,7 @@ Resources:
             Path: /workflows/{workflowId}/readiness
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workflows/getWorkflowReadiness.ts]
+      BuildMethod: makefile
 
   StartWorkflowFunction:
     Type: AWS::Serverless::Function
@@ -995,16 +1447,17 @@ Resources:
             Path: /workflows/{workflowId}/start
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workflows/startWorkflow.ts]
+      BuildMethod: makefile
 
   DecideWorkflowAssignmentFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/workflows/decideWorkflowAssignment.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Policies:
         - Statement:
             - Effect: Allow
@@ -1022,10 +1475,7 @@ Resources:
             Path: /workflows/{workflowId}/assignments/{assignmentId}/decision
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workflows/decideWorkflowAssignment.ts]
+      BuildMethod: makefile
 
   CancelWorkflowFunction:
     Type: AWS::Serverless::Function
@@ -1045,10 +1495,7 @@ Resources:
             Path: /workflows/{workflowId}/cancel
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workflows/cancelWorkflow.ts]
+      BuildMethod: makefile
 
   CompleteWorkflowFunction:
     Type: AWS::Serverless::Function
@@ -1068,10 +1515,7 @@ Resources:
             Path: /workflows/{workflowId}/complete
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workflows/completeWorkflow.ts]
+      BuildMethod: makefile
 
   GetWorkflowHistoryFunction:
     Type: AWS::Serverless::Function
@@ -1085,10 +1529,7 @@ Resources:
             Path: /workflows/{workflowId}/history
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workflows/getWorkflowHistory.ts]
+      BuildMethod: makefile
 
   GetWorkflowDiscussionFunction:
     Type: AWS::Serverless::Function
@@ -1108,16 +1549,17 @@ Resources:
             Path: /workflows/{workflowId}/discussion
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workflows/getWorkflowDiscussion.ts]
+      BuildMethod: makefile
 
   AddWorkflowCommentFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/workflows/addWorkflowComment.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Policies:
         - Statement:
             - Effect: Allow
@@ -1131,10 +1573,7 @@ Resources:
             Path: /workflows/{workflowId}/discussion
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workflows/addWorkflowComment.ts]
+      BuildMethod: makefile
 
   AddressWorkflowChangeRequestFunction:
     Type: AWS::Serverless::Function
@@ -1154,10 +1593,7 @@ Resources:
             Path: /workflows/{workflowId}/discussion/{itemId}/address
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workflows/addressWorkflowChangeRequest.ts]
+      BuildMethod: makefile
 
   ReplaceWorkflowAssignmentFunction:
     Type: AWS::Serverless::Function
@@ -1177,10 +1613,7 @@ Resources:
             Path: /workflows/{workflowId}/assignments/{assignmentId}/replace
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workflows/replaceWorkflowAssignment.ts]
+      BuildMethod: makefile
 
   SendWorkflowReminderFunction:
     Type: AWS::Serverless::Function
@@ -1200,18 +1633,23 @@ Resources:
             Path: /workflows/{workflowId}/reminders
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/workflows/sendWorkflowReminder.ts]
+      BuildMethod: makefile
 
   UpdateProductDataFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
     Properties:
       CodeUri: src/
       Handler: controllers/products/updateProductData.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Policies:
         - Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
             - Effect: Allow
               Action:
                 - ses:SendEmail
@@ -1223,10 +1661,7 @@ Resources:
             Path: /products/productData
             Method: patch
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/products/updateProductData.ts]
+      BuildMethod: makefile
 
   GetProductDataFunction:
     Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
@@ -1250,10 +1685,7 @@ Resources:
             Path: /products/productData
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/products/getProductData.ts]
+      BuildMethod: makefile
 
   GetAllStandardSymbolsFunction:
     Type: AWS::Serverless::Function
@@ -1273,10 +1705,7 @@ Resources:
             Path: /standard-symbols
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/standardSymbols/getAllStandardSymbols.ts]
+      BuildMethod: makefile
 
   GetDocumentationVideoSignedUrlFunction:
     Type: AWS::Serverless::Function
@@ -1309,10 +1738,21 @@ Resources:
             Path: /docs/videos/{videoKey}/signed-url
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/docs/getDocumentationVideoSignedUrl.ts]
+      BuildMethod: makefile
+
+  ConsumeDocsChatQuotaFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/docs/consumeDocsChatQuota.lambdaHandler
+      Events:
+        ConsumeDocsChatQuota:
+          Type: Api
+          Properties:
+            Path: /docs/chat/quota
+            Method: post
+    Metadata:
+      BuildMethod: makefile
 
   CreateProductVersionFunction:
     Type: AWS::Serverless::Function
@@ -1326,10 +1766,7 @@ Resources:
             Path: /products/{productId}/version
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/products/createProductVersion.ts]
+      BuildMethod: makefile
 
   GetAllProductVersionsFunction:
     Type: AWS::Serverless::Function
@@ -1343,10 +1780,7 @@ Resources:
             Path: /products/versions
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/products/getAllProductVersions.ts]
+      BuildMethod: makefile
 
   EnqueueProductExportFunction:
     Type: AWS::Serverless::Function
@@ -1376,10 +1810,7 @@ Resources:
             Path: /products/{productId}/exports
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/products/enqueueProductExport.ts]
+      BuildMethod: makefile
 
   GetProductExportJobsFunction:
     Type: AWS::Serverless::Function
@@ -1393,10 +1824,7 @@ Resources:
             Path: /products/exports/jobs
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/products/getProductExportJobs.ts]
+      BuildMethod: makefile
 
   GetProductExportJobFunction:
     Type: AWS::Serverless::Function
@@ -1410,10 +1838,7 @@ Resources:
             Path: /products/exports/jobs/{jobId}
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/products/getProductExportJob.ts]
+      BuildMethod: makefile
 
   DownloadProductExportJobFunction:
     Type: AWS::Serverless::Function
@@ -1433,10 +1858,7 @@ Resources:
             Path: /products/exports/jobs/{jobId}/download
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/products/downloadProductExportJob.ts]
+      BuildMethod: makefile
 
   ProductExportJobDLQ:
     Type: AWS::SQS::Queue
@@ -1495,10 +1917,7 @@ Resources:
             FunctionResponseTypes:
               - ReportBatchItemFailures
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/exports/processExportJob.ts]
+      BuildMethod: makefile
 
   # ──────────────────────────────────────────────────────────────────────────
   # AUDIT LOGS V2
@@ -1516,10 +1935,57 @@ Resources:
             Path: /audit-logs
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/auditLogs/getAuditLogs.ts]
+      BuildMethod: makefile
+
+  EnqueueAuditLogExportFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/auditLogs/enqueueAuditLogExport.lambdaHandler
+      Environment:
+        Variables:
+          EXPORT_JOB_QUEUE_URL: !If [HasExportJobQueueUrl, !Ref ExportJobQueueUrl, !Ref ProductExportJobQueue]
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - sqs:SendMessage
+              Resource: !If
+                - HasExportJobQueueUrl
+                - !Sub
+                  - arn:${AWS::Partition}:sqs:${QueueRegion}:${QueueAccountId}:${QueueName}
+                  - QueueRegion: !Select [1, !Split [".", !Select [2, !Split ["/", !Ref ExportJobQueueUrl]]]]
+                    QueueAccountId: !Select [3, !Split ["/", !Ref ExportJobQueueUrl]]
+                    QueueName: !Select [4, !Split ["/", !Ref ExportJobQueueUrl]]
+                - !GetAtt ProductExportJobQueue.Arn
+      Events:
+        EnqueueAuditLogExport:
+          Type: Api
+          Properties:
+            Path: /audit-logs/exports
+            Method: post
+    Metadata:
+      BuildMethod: makefile
+
+  GetAuditLogExportJobsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/auditLogs/getAuditLogExportJobs.lambdaHandler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:aws:s3:::${ExportsBucket}/*"
+      Events:
+        GetAuditLogExportJobs:
+          Type: Api
+          Properties:
+            Path: /audit-logs/exports/jobs
+            Method: get
+    Metadata:
+      BuildMethod: makefile
 
   # ──────────────────────────────────────────────────────────────────────────
   # BOOKMARKS
@@ -1537,10 +2003,7 @@ Resources:
             Path: /bookmarks/products
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/bookmarks/getAllProductBookmarkFolders.ts]
+      BuildMethod: makefile
 
   CreateProductBookmarkFunction:
     Type: AWS::Serverless::Function # More info about Function Resource:
@@ -1554,10 +2017,7 @@ Resources:
             Path: /bookmarks/products
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/bookmarks/createProductBookmarkFolder.ts]
+      BuildMethod: makefile
 
   UpdateProductBookmarkFolderFunction:
     Type: AWS::Serverless::Function # More info about Function Resource:
@@ -1571,10 +2031,7 @@ Resources:
             Path: /bookmarks/products/{folderId}
             Method: patch
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/bookmarks/updateProductBookmarkFolder.ts]
+      BuildMethod: makefile
 
   DeleteProductBookmarkFolderFunction:
     Type: AWS::Serverless::Function # More info about Function Resource:
@@ -1588,10 +2045,7 @@ Resources:
             Path: /bookmarks/products/{folderId}
             Method: delete
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/bookmarks/deleteProductBookmarkFolder.ts]
+      BuildMethod: makefile
 
   AddProductToBookmarkFolderFunction:
     Type: AWS::Serverless::Function
@@ -1605,10 +2059,7 @@ Resources:
             Path: /bookmarks/products/add/{folderId}
             Method: patch
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/bookmarks/addProductToBookmarkFolder.ts]
+      BuildMethod: makefile
 
   DeleteProductFromBookmarkFunction:
     Type: AWS::Serverless::Function
@@ -1622,10 +2073,7 @@ Resources:
             Path: /bookmarks/products/delete/{folderId}
             Method: patch
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/bookmarks/deleteProductFromBookmark.ts]
+      BuildMethod: makefile
 
   GetAllBookmarkedProductsFunction:
     Type: AWS::Serverless::Function
@@ -1645,10 +2093,7 @@ Resources:
             Path: /bookmarks/products/all
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/bookmarks/getAllBookmarkedProducts.ts]
+      BuildMethod: makefile
 
   GetProductsFromBookmarkFunction:
     Type: AWS::Serverless::Function
@@ -1662,10 +2107,7 @@ Resources:
             Path: /bookmarks/products/{folderId}
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/bookmarks/getProductsFromBookmark.ts]
+      BuildMethod: makefile
 
   GetBookmarkedSourceFileFoldersFunction:
     Type: AWS::Serverless::Function
@@ -1679,10 +2121,7 @@ Resources:
             Path: /bookmarks/source-files
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/bookmarks/getBookmarkedSourceFileFolders.ts]
+      BuildMethod: makefile
 
   ToggleBookmarkSourceFileFoldersFunction:
     Type: AWS::Serverless::Function
@@ -1696,10 +2135,7 @@ Resources:
             Path: /bookmarks/source-files
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/bookmarks/toggleBookmarkSourceFileFolders.ts]
+      BuildMethod: makefile
 
   # ──────────────────────────────────────────────────────────────────────────
   # DASHBOARD
@@ -1717,10 +2153,7 @@ Resources:
             Path: /dashboard
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/dashboard/getDashboardStats.ts]
+      BuildMethod: makefile
 
   GetDashboardActivityStatsFunction:
     Type: AWS::Serverless::Function
@@ -1734,10 +2167,7 @@ Resources:
             Path: /dashboard/activity
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/dashboard/getDashboardActivityStats.ts]
+      BuildMethod: makefile
 
   GetAnalyticsFunction:
     Type: AWS::Serverless::Function
@@ -1751,10 +2181,7 @@ Resources:
             Path: /analytics
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/analytics/getAnalytics.ts]
+      BuildMethod: makefile
 
   GetAnalyticsProductsFunction:
     Type: AWS::Serverless::Function
@@ -1768,10 +2195,7 @@ Resources:
             Path: /analytics/products
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/analytics/getAnalyticsProducts.ts]
+      BuildMethod: makefile
 
   # ──────────────────────────────────────────────────────────────────────────
   # SOURCE FILES
@@ -1781,6 +2205,16 @@ Resources:
     Properties:
       CodeUri: src/
       Handler: controllers/sourceFiles/createSourceFileAndFolder.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
       Events:
         CreateSourceFileAndFolder:
           Type: Api
@@ -1788,10 +2222,7 @@ Resources:
             Path: /source-files
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/sourceFiles/createSourceFileAndFolder.ts]
+      BuildMethod: makefile
 
   GetAllSourceFilesFoldersFunction:
     Type: AWS::Serverless::Function
@@ -1805,10 +2236,7 @@ Resources:
             Path: /source-files
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/sourceFiles/getAllSourceFilesFolders.ts]
+      BuildMethod: makefile
 
   GetSourceFilesByParentFunction:
     Type: AWS::Serverless::Function
@@ -1828,10 +2256,7 @@ Resources:
             Path: /source-files/folder
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/sourceFiles/getSourceFilesByParent.ts]
+      BuildMethod: makefile
 
   GetCurrentFolderByIdFunction:
     Type: AWS::Serverless::Function
@@ -1851,10 +2276,7 @@ Resources:
             Path: /source-files/current-folder
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/sourceFiles/getCurrentFolderById.ts]
+      BuildMethod: makefile
 
   DeleteSourceFileFunction:
     Type: AWS::Serverless::Function
@@ -1874,10 +2296,7 @@ Resources:
             Path: /source-files/{id}
             Method: delete
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/sourceFiles/deleteSourceFileAndFolder.ts]
+      BuildMethod: makefile
 
   UpdateSourceFilesFolderFunction:
     Type: AWS::Serverless::Function
@@ -1891,10 +2310,7 @@ Resources:
             Path: /source-files/folder/{folderId}
             Method: patch
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/sourceFiles/updateSourceFilesFolder.ts]
+      BuildMethod: makefile
 
   # ──────────────────────────────────────────────────────────────────────────
   # REPORTS
@@ -1912,10 +2328,7 @@ Resources:
             Path: /reports/query
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/reports/reportsQuery.ts]
+      BuildMethod: makefile
 
   EnqueueReportExportFunction:
     Type: AWS::Serverless::Function
@@ -1945,10 +2358,7 @@ Resources:
             Path: /reports/exports
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/reports/enqueueReportExport.ts]
+      BuildMethod: makefile
 
   GetReportExportJobsFunction:
     Type: AWS::Serverless::Function
@@ -1962,10 +2372,7 @@ Resources:
             Path: /reports/exports/jobs
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/reports/getReportExportJobs.ts]
+      BuildMethod: makefile
 
   GetReportExportJobFunction:
     Type: AWS::Serverless::Function
@@ -1979,10 +2386,7 @@ Resources:
             Path: /reports/exports/jobs/{jobId}
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/reports/getReportExportJob.ts]
+      BuildMethod: makefile
 
   DownloadReportExportJobFunction:
     Type: AWS::Serverless::Function
@@ -2002,10 +2406,7 @@ Resources:
             Path: /reports/exports/jobs/{jobId}/download
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/reports/downloadReportExportJob.ts]
+      BuildMethod: makefile
 
   ReportsExportPDFFunction:
     Type: AWS::Serverless::Function
@@ -2020,10 +2421,7 @@ Resources:
             Path: /reports/export/pdf
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/reports/reportsExportPDF.ts]
+      BuildMethod: makefile
 
   ReportsExportExcelFunction:
     Type: AWS::Serverless::Function
@@ -2038,10 +2436,63 @@ Resources:
             Path: /reports/export/excel
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/reports/reportsExportExcel.ts]
+      BuildMethod: makefile
+
+  GetSavedQueriesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/reports/getSavedQueries.lambdaHandler
+      Events:
+        GetSavedQueries:
+          Type: Api
+          Properties:
+            Path: /reports/saved-queries
+            Method: get
+    Metadata:
+      BuildMethod: makefile
+
+  CreateSavedQueryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/reports/createSavedQuery.lambdaHandler
+      Events:
+        CreateSavedQuery:
+          Type: Api
+          Properties:
+            Path: /reports/saved-queries
+            Method: post
+    Metadata:
+      BuildMethod: makefile
+
+  UpdateSavedQueryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/reports/updateSavedQuery.lambdaHandler
+      Events:
+        UpdateSavedQuery:
+          Type: Api
+          Properties:
+            Path: /reports/saved-queries/{queryId}
+            Method: put
+    Metadata:
+      BuildMethod: makefile
+
+  DeleteSavedQueryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/reports/deleteSavedQuery.lambdaHandler
+      Events:
+        DeleteSavedQuery:
+          Type: Api
+          Properties:
+            Path: /reports/saved-queries/{queryId}
+            Method: delete
+    Metadata:
+      BuildMethod: makefile
 
   # ──────────────────────────────────────────────────────────────────────────
   # PLATFORM ADMIN
@@ -2058,10 +2509,7 @@ Resources:
             Path: /platform-admin/session
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/getSession.ts]
+      BuildMethod: makefile
 
   PlatformAdminGetSummaryFunction:
     Type: AWS::Serverless::Function
@@ -2075,10 +2523,7 @@ Resources:
             Path: /platform-admin/summary
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/getSummary.ts]
+      BuildMethod: makefile
 
   PlatformAdminListWorkspacesFunction:
     Type: AWS::Serverless::Function
@@ -2092,16 +2537,25 @@ Resources:
             Path: /platform-admin/workspaces
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/listWorkspaces.ts]
+      BuildMethod: makefile
 
   PlatformAdminGetWorkspaceDetailFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/platformAdmin/getWorkspaceDetail.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         PlatformAdminGetWorkspaceDetail:
           Type: Api
@@ -2109,10 +2563,7 @@ Resources:
             Path: /platform-admin/workspaces/{workspaceId}
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/getWorkspaceDetail.ts]
+      BuildMethod: makefile
 
   PlatformAdminListAuditLogsFunction:
     Type: AWS::Serverless::Function
@@ -2126,10 +2577,7 @@ Resources:
             Path: /platform-admin/audit-logs
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/listAuditLogs.ts]
+      BuildMethod: makefile
 
   PlatformAdminProvisionInviteFunction:
     Type: AWS::Serverless::Function
@@ -2152,10 +2600,7 @@ Resources:
             Path: /platform-admin/invites/provision
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/provisionInvite.ts]
+      BuildMethod: makefile
 
   PlatformAdminInviteWorkspaceAdminFunction:
     Type: AWS::Serverless::Function
@@ -2167,6 +2612,7 @@ Resources:
             - Effect: Allow
               Action:
                 - cognito-idp:AdminCreateUser
+                - cognito-idp:AdminDeleteUser
                 - cognito-idp:AdminGetUser
                 - cognito-idp:AdminUpdateUserAttributes
                 - cognito-idp:AdminAddUserToGroup
@@ -2178,16 +2624,25 @@ Resources:
             Path: /platform-admin/workspaces/{workspaceId}/admins/invite
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/inviteWorkspaceAdmin.ts]
+      BuildMethod: makefile
 
   BillingGetSummaryFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/billing/getSummary.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         BillingGetSummary:
           Type: Api
@@ -2195,10 +2650,7 @@ Resources:
             Path: /billing/summary
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/billing/getSummary.ts]
+      BuildMethod: makefile
 
   BillingUpdatePreferencesFunction:
     Type: AWS::Serverless::Function
@@ -2212,16 +2664,25 @@ Resources:
             Path: /billing/preferences
             Method: put
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/billing/updatePreferences.ts]
+      BuildMethod: makefile
 
   BillingGetChargebeeFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/billing/getBillingChargebee.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         BillingGetChargebee:
           Type: Api
@@ -2229,16 +2690,17 @@ Resources:
             Path: /billing/chargebee
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/billing/getBillingChargebee.ts]
+      BuildMethod: makefile
 
   BillingGetInvoiceFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/billing/getBillingInvoice.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Events:
         BillingGetInvoice:
           Type: Api
@@ -2246,16 +2708,17 @@ Resources:
             Path: /billing/invoices/{invoiceId}
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/billing/getBillingInvoice.ts]
+      BuildMethod: makefile
 
   BillingDownloadInvoiceFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/billing/downloadBillingInvoice.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Events:
         BillingDownloadInvoice:
           Type: Api
@@ -2263,16 +2726,27 @@ Resources:
             Path: /billing/invoices/{invoiceId}/download
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/billing/downloadBillingInvoice.ts]
+      BuildMethod: makefile
 
   ChargebeeWebhookFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/billing/chargebeeWebhook.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_WEBHOOK_USERNAME: !Ref ChargebeeWebhookUsername
+          CHARGEBEE_WEBHOOK_PASSWORD: !Ref ChargebeeWebhookPassword
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         ChargebeeWebhook:
           Type: Api
@@ -2280,10 +2754,7 @@ Resources:
             Path: /billing/webhooks/chargebee
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/billing/chargebeeWebhook.ts]
+      BuildMethod: makefile
 
   BillingRetryUsageEventSyncScheduledFunction:
     Type: AWS::Serverless::Function
@@ -2294,6 +2765,16 @@ Resources:
       Environment:
         Variables:
           BETTER_STACK_HEARTBEAT_URL: !Ref BetterStackHeartbeatUrl
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         BillingRetryUsageEventSyncSchedule:
           Type: Schedule
@@ -2301,16 +2782,79 @@ Resources:
             Schedule: rate(10 minutes)
             Enabled: true
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/billing/retryUsageEventSyncScheduled.ts]
+      BuildMethod: makefile
+
+  BillingReconcileUploadsScheduledFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/billing/reconcileUploadsScheduled.lambdaHandler
+      Timeout: 300
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:DeleteObject
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+      Events:
+        BillingReconcileUploadsSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: rate(15 minutes)
+            Enabled: true
+    Metadata:
+      BuildMethod: makefile
+
+  EnforceLogRetentionScheduledFunction:
+    Type: AWS::Serverless::Function
+    Condition: IsProdStack
+    Properties:
+      CodeUri: src/
+      Handler: controllers/maintenance/enforceLogRetentionScheduled.lambdaHandler
+      Timeout: 300
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - logs:DescribeLogGroups
+              Resource: "*"
+            - Effect: Allow
+              Action:
+                - logs:PutRetentionPolicy
+              Resource:
+                - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/*"
+                - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/amplify/*"
+      Events:
+        EnforceLogRetentionSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: rate(7 days)
+            Enabled: true
+    Metadata:
+      BuildMethod: makefile
 
   PlatformAdminGetBillingAccountFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/platformAdmin/getBillingAccount.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         PlatformAdminGetBillingAccount:
           Type: Api
@@ -2318,10 +2862,7 @@ Resources:
             Path: /platform-admin/workspaces/{workspaceId}/billing-account
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/getBillingAccount.ts]
+      BuildMethod: makefile
 
   PlatformAdminUpdateBillingAccountFunction:
     Type: AWS::Serverless::Function
@@ -2335,16 +2876,25 @@ Resources:
             Path: /platform-admin/workspaces/{workspaceId}/billing-account
             Method: put
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/updateBillingAccount.ts]
+      BuildMethod: makefile
 
   PlatformAdminCreateBillingAccountFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/platformAdmin/createBillingAccount.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         PlatformAdminCreateBillingAccount:
           Type: Api
@@ -2352,16 +2902,17 @@ Resources:
             Path: /platform-admin/workspaces/{workspaceId}/billing-account
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/createBillingAccount.ts]
+      BuildMethod: makefile
 
   PlatformAdminCreateUsageAdjustmentFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/platformAdmin/createUsageAdjustment.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Events:
         PlatformAdminCreateUsageAdjustment:
           Type: Api
@@ -2369,10 +2920,7 @@ Resources:
             Path: /platform-admin/workspaces/{workspaceId}/usage-adjustments
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/createUsageAdjustment.ts]
+      BuildMethod: makefile
 
   PlatformAdminUpdateFreezesFunction:
     Type: AWS::Serverless::Function
@@ -2386,10 +2934,7 @@ Resources:
             Path: /platform-admin/workspaces/{workspaceId}/freezes
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/updateFreezes.ts]
+      BuildMethod: makefile
 
   PlatformAdminListUsageEventsFunction:
     Type: AWS::Serverless::Function
@@ -2403,16 +2948,17 @@ Resources:
             Path: /platform-admin/workspaces/{workspaceId}/usage-events
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/listUsageEvents.ts]
+      BuildMethod: makefile
 
   PlatformAdminRetryUsageEventSyncFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/platformAdmin/retryUsageEventSync.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Events:
         PlatformAdminRetryUsageEventSync:
           Type: Api
@@ -2425,16 +2971,17 @@ Resources:
             Path: /platform-admin/workspaces/{workspaceId}/billing/retry-usage-sync
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/retryUsageEventSync.ts]
+      BuildMethod: makefile
 
   PlatformAdminCreateChargebeeCustomerFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/platformAdmin/createChargebeeCustomer.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Events:
         PlatformAdminCreateChargebeeCustomer:
           Type: Api
@@ -2442,16 +2989,25 @@ Resources:
             Path: /platform-admin/workspaces/{workspaceId}/chargebee/customer
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/createChargebeeCustomer.ts]
+      BuildMethod: makefile
 
   PlatformAdminLinkChargebeeSubscriptionFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/platformAdmin/linkChargebeeSubscription.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         PlatformAdminLinkChargebeeSubscription:
           Type: Api
@@ -2459,16 +3015,25 @@ Resources:
             Path: /platform-admin/workspaces/{workspaceId}/chargebee/subscription/link
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/linkChargebeeSubscription.ts]
+      BuildMethod: makefile
 
   PlatformAdminGetBillingChargebeeFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/platformAdmin/getBillingChargebee.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         PlatformAdminGetBillingChargebee:
           Type: Api
@@ -2476,16 +3041,17 @@ Resources:
             Path: /platform-admin/workspaces/{workspaceId}/chargebee
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/getBillingChargebee.ts]
+      BuildMethod: makefile
 
   PlatformAdminGetBillingInvoiceFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/platformAdmin/getBillingInvoice.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Events:
         PlatformAdminGetBillingInvoice:
           Type: Api
@@ -2493,16 +3059,43 @@ Resources:
             Path: /platform-admin/workspaces/{workspaceId}/invoices/{invoiceId}
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/getBillingInvoice.ts]
+      BuildMethod: makefile
+
+  PlatformAdminRecordInvoicePaymentFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/platformAdmin/recordInvoicePayment.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
+      Events:
+        PlatformAdminRecordInvoicePayment:
+          Type: Api
+          Properties:
+            Path: /platform-admin/workspaces/{workspaceId}/invoices/{invoiceId}/record-payment
+            Method: post
+    Metadata:
+      BuildMethod: makefile
 
   PlatformAdminDownloadBillingInvoiceFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/platformAdmin/downloadBillingInvoice.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Events:
         PlatformAdminDownloadBillingInvoice:
           Type: Api
@@ -2510,10 +3103,7 @@ Resources:
             Path: /platform-admin/workspaces/{workspaceId}/invoices/{invoiceId}/download
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/platformAdmin/downloadBillingInvoice.ts]
+      BuildMethod: makefile
 
   # ──────────────────────────────────────────────────────────────────────────
   # SUPPORT
@@ -2539,6 +3129,18 @@ Resources:
               SSEAlgorithm: AES256
       VersioningConfiguration:
         Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireAttachments
+            Status: Enabled
+            ExpirationInDays: 365
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+          - Id: RemoveExpiredDeleteMarkers
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
       CorsConfiguration: !If
         - HasSupportAttachmentsAllowedOrigins
         - CorsRules:
@@ -2590,10 +3192,7 @@ Resources:
             Path: /support/config
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/support/getSupportConfig.ts]
+      BuildMethod: makefile
 
   CreateSupportAttachmentFunction:
     Type: AWS::Serverless::Function
@@ -2616,10 +3215,7 @@ Resources:
             Path: /support/attachments
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/support/createSupportAttachment.ts]
+      BuildMethod: makefile
 
   CompleteSupportAttachmentFunction:
     Type: AWS::Serverless::Function
@@ -2643,10 +3239,7 @@ Resources:
             Path: /support/attachments/{id}/complete
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/support/completeSupportAttachment.ts]
+      BuildMethod: makefile
 
   GetSupportAttachmentFunction:
     Type: AWS::Serverless::Function
@@ -2683,10 +3276,7 @@ Resources:
             Path: /support/attachments/{id}
             Method: get
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/support/getSupportAttachment.ts]
+      BuildMethod: makefile
 
   # ──────────────────────────────────────────────────────────────────────────
   # S3 STORAGE
@@ -2711,10 +3301,7 @@ Resources:
             Path: /s3-storage/presign-upload
             Method: post
     Metadata:
-      <<: *EsbuildBase
-      BuildProperties:
-        <<: *EsbuildProps
-        EntryPoints: [controllers/s3Storage/presignUpload.ts]
+      BuildMethod: makefile
   # ──────────────────────────────────────────────────────────────────────────
   # MONITORING
   # ──────────────────────────────────────────────────────────────────────────
@@ -2825,7 +3412,57 @@ Resources:
       AlarmActions: [!Ref MonitoringAlertsTopic]
       OKActions: [!Ref MonitoringAlertsTopic]
 
+  NewsletterBroadcastDlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasMonitoringAlerts
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-newsletter-broadcast-dlq"
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt NewsletterBroadcastDLQ.QueueName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref MonitoringAlertsTopic]
+      OKActions: [!Ref MonitoringAlertsTopic]
+
+  NewsletterComplaintAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasMonitoringAlerts
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-newsletter-complaints"
+      Namespace: Uprevit
+      MetricName: NewsletterComplaint
+      Dimensions:
+        - Name: Stack
+          Value: !Ref AWS::StackName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref MonitoringAlertsTopic]
+      OKActions: [!Ref MonitoringAlertsTopic]
+
 Outputs:
   ApiBaseUrl:
     Description: API Gateway base URL for the deployed backend stage
     Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod"
+  NewsletterSubscribersTableName:
+    Description: DynamoDB table storing blog newsletter subscribers
+    Value: !Ref NewsletterSubscribersTable
+  NewsletterBroadcastsTableName:
+    Description: DynamoDB table storing blog newsletter broadcast locks and counters
+    Value: !Ref NewsletterBroadcastsTable
+  NewsletterBroadcastQueueUrl:
+    Description: SQS queue URL for blog newsletter broadcast fan-out
+    Value: !Ref NewsletterBroadcastQueue
+  NewsletterConfigurationSetName:
+    Description: SES configuration set name for blog newsletter bounce and complaint tracking
+    Value: !Ref NewsletterConfigurationSet

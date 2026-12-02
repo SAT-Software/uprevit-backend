@@ -23,6 +23,8 @@ const getBucket = (): string => {
 	return bucket;
 };
 
+export const SUPPORT_ATTACHMENT_RETENTION_SECONDS = 365 * 24 * 60 * 60;
+
 let hasEnsuredIndexes = false;
 
 export const ensureSupportAttachmentIndexes = async () => {
@@ -30,6 +32,9 @@ export const ensureSupportAttachmentIndexes = async () => {
 	const db = await getDb();
 	await Promise.all([
 		db.collection<SupportAttachment>(SUPPORT_ATTACHMENT_COLLECTION).createIndex({ attachmentId: 1 }, { unique: true }),
+		db
+			.collection<SupportAttachment>(SUPPORT_ATTACHMENT_COLLECTION)
+			.createIndex({ createdAt: 1 }, { expireAfterSeconds: SUPPORT_ATTACHMENT_RETENTION_SECONDS }),
 		db.collection<SupportAttachmentQuota>(SUPPORT_ATTACHMENT_QUOTA_COLLECTION).createIndex({ userId: 1 }, { unique: true }),
 	]);
 	hasEnsuredIndexes = true;
@@ -64,7 +69,7 @@ const startsWith = (bytes: Uint8Array, signature: number[], offset = 0): boolean
 
 const ascii = (text: string): number[] => Array.from(text, (char) => char.charCodeAt(0));
 
-const MAGIC_BYTES: Record<SupportAttachmentContentType, (bytes: Uint8Array) => boolean> = {
+export const MAGIC_BYTES: Record<SupportAttachmentContentType, (bytes: Uint8Array) => boolean> = {
 	'image/png': (bytes) => startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
 	'image/jpeg': (bytes) => startsWith(bytes, [0xff, 0xd8, 0xff]),
 	'image/gif': (bytes) => startsWith(bytes, ascii('GIF87a')) || startsWith(bytes, ascii('GIF89a')),

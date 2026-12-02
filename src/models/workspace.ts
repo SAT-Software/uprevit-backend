@@ -24,6 +24,7 @@ export type Workspace = {
 	userIds?: ObjectId[];
 	workspaceUsageFreeze?: WorkspaceFreeze;
 	workspaceAccessFreeze?: WorkspaceFreeze;
+	endedAt?: Date;
 	memberListIncludeInactive?: boolean;
 	workflowPrefix?: string;
 	defaultWorkflowCompletionMode?: WorkflowCompletionMode;

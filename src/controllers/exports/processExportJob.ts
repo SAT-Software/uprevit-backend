@@ -1,18 +1,24 @@
 import { SQSBatchResponse, SQSEvent, SQSRecord } from 'aws-lambda';
 import { ObjectId } from 'mongodb';
 import { EXPORT_JOB_FORMATS, EXPORT_JOB_TARGETS, type ExportJobFormat, type ExportJobTarget } from '../../models/exportJob';
+import type { AuditLogExportFilters } from '../../models/auditLogV2';
 import type { Product } from '../../models/product';
 import type { ExportQueueMessage } from '../../types/export-job';
 import { EXPORT_LIMITS, type PersistedReportExportRequest } from '../../types/reports';
+import { buildAuditLogCsv, loadAuditLogExportRows } from '../../utils/auditLogExport';
 import { getDb } from '../../utils/db';
-import { generateProductExcelExport } from '../../utils/exportExcel';
-import { generateProductPDFExport } from '../../utils/exportPDF';
+import { generateProductExcelExport, generateWorkbookTabExcelExport } from '../../utils/exportExcel';
+import type { WorkbookTabTarget } from '../../utils/productExportAssets';
+import { getExportWorkspaceName } from '../../utils/exportFormatting';
+import { generateProductPDFExport, generateWorkbookTabPDFExport } from '../../utils/exportPDF';
 import {
 	markExportJobCompleted,
 	markExportJobFailed,
 	markExportJobProcessing,
+	recordUsageForCompletedExportJob,
 } from '../../utils/exportJobs';
 import { logError, logInfo, logWarn } from '../../utils/logger';
+import { isProductExportTarget, type ProductExportTarget } from '../../utils/productExportJobs';
 import { emitMonitoringMetric } from '../../utils/metrics';
 import { generateReportsExcelExport } from '../../utils/reports/exportReportsExcel';
 import { generateReportsPDFExport } from '../../utils/reports/exportReportsPDF';
@@ -145,10 +151,16 @@ const parseQueueMessage = (record: SQSRecord): ProcessableExportQueueMessage => 
 	};
 };
 
-const buildExportFileName = (product: Product, format: 'pdf' | 'excel'): string => {
+const WORKBOOK_TAB_FILE_SUFFIX: Record<WorkbookTabTarget, string> = {
+	product_specifications: 'Specifications',
+	operational_parameters: 'OperationalParameters',
+};
+
+const buildExportFileName = (product: Product, format: 'pdf' | 'excel', target: ProductExportTarget = 'product'): string => {
 	const extension = format === 'pdf' ? 'pdf' : 'xlsx';
 	const safePlanNumber = (product.product_plan_number || 'product').replace(/[^a-zA-Z0-9._-]/g, '_');
-	return `Product_${safePlanNumber}_v${product.version}.${extension}`;
+	const suffix = target === 'product' ? '' : `_${WORKBOOK_TAB_FILE_SUFFIX[target]}`;
+	return `Product_${safePlanNumber}_v${product.version}${suffix}.${extension}`;
 };
 
 const buildReportExportFileName = (format: 'pdf' | 'excel', date: Date = new Date()): string => {
@@ -162,16 +174,29 @@ const buildExportContentType = (format: 'pdf' | 'excel'): string => {
 	return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 };
 
+const AUDIT_EXPORT_FILE_PREFIX = 'Audit_Log';
+
+const buildAuditLogExportFileName = (date: Date = new Date()): string =>
+	`${AUDIT_EXPORT_FILE_PREFIX}_${date.toISOString().split('T')[0]}.csv`;
+
+const toDocumentFormat = (format: ExportJobFormat): 'pdf' | 'excel' => {
+	if (format === 'csv') throw new NonRetryableExportJobError('CSV is only supported for audit log exports');
+	return format;
+};
+
 const generateProductArtifact = async ({
 	product,
 	format,
+	target,
 }: {
 	product: Product;
 	format: 'pdf' | 'excel';
+	target: ProductExportTarget;
 }): Promise<ExportArtifact> => {
-	const rawBuffer = format === 'pdf'
-		? await generateProductPDFExport(product)
-		: await generateProductExcelExport(product);
+	const workspaceName = format === 'pdf' ? await getExportWorkspaceName(product.workspace_id) : '';
+	const rawBuffer = target === 'product'
+		? await (format === 'pdf' ? generateProductPDFExport(product, workspaceName) : generateProductExcelExport(product))
+		: await (format === 'pdf' ? generateWorkbookTabPDFExport(product, target, workspaceName) : generateWorkbookTabExcelExport(product, target));
 
 	if (!rawBuffer) {
 		throw new Error('Failed to generate export file');
@@ -180,7 +205,7 @@ const generateProductArtifact = async ({
 	const buffer = Buffer.isBuffer(rawBuffer) ? rawBuffer : Buffer.from(rawBuffer);
 	return {
 		buffer,
-		fileName: buildExportFileName(product, format),
+		fileName: buildExportFileName(product, format, target),
 		contentType: buildExportContentType(format),
 	};
 };
@@ -208,9 +233,10 @@ const generateReportArtifact = async ({
 	);
 
 	const products = (await db.collection<ReportExportProduct>('products').aggregate(pipeline).toArray()) as ReportExportProduct[];
+	const context = { workspaceName: await getExportWorkspaceName(workspaceId), conditions: reportParams.conditions, conditionLogic: reportParams.conditionLogic };
 	const rawBuffer = format === 'pdf'
-		? await generateReportsPDFExport(products)
-		: await generateReportsExcelExport(products);
+		? await generateReportsPDFExport(products, context)
+		: await generateReportsExcelExport(products, context);
 
 	if (!rawBuffer) {
 		throw new Error('Failed to generate export file');
@@ -221,6 +247,25 @@ const generateReportArtifact = async ({
 		buffer,
 		fileName: buildReportExportFileName(format),
 		contentType: buildExportContentType(format),
+	};
+};
+
+const generateAuditLogArtifact = async ({
+	filters,
+	workspaceId,
+}: {
+	filters: AuditLogExportFilters;
+	workspaceId: ObjectId;
+}): Promise<ExportArtifact> => {
+	const { logs, totalCount, truncated } = await loadAuditLogExportRows({ workspaceId, filters });
+	if (truncated) {
+		logInfo('Audit log export truncated to the row cap', { workspaceId: workspaceId.toString(), totalCount, exported: logs.length });
+	}
+
+	return {
+		buffer: buildAuditLogCsv(logs),
+		fileName: buildAuditLogExportFileName(),
+		contentType: 'text/csv; charset=utf-8',
 	};
 };
 
@@ -247,6 +292,7 @@ export const lambdaHandler = withTelemetry(async (event: SQSEvent): Promise<SQSB
 			});
 
 			if (!processingJob) {
+				await recordUsageForCompletedExportJob(jobId);
 				logWarn('Skipping export queue record because job is not claimable', {
 					messageId: record.messageId,
 					jobId: parsedMessage.jobId,
@@ -257,7 +303,7 @@ export const lambdaHandler = withTelemetry(async (event: SQSEvent): Promise<SQSB
 			let artifact: ExportArtifact;
 			let s3Key: string;
 
-			if (processingJob.target === 'product') {
+			if (isProductExportTarget(processingJob.target)) {
 				const targetId = processingJob.targetId ?? (parsedMessage.targetId ? new ObjectId(parsedMessage.targetId) : undefined);
 				if (!targetId) {
 					throw new NonRetryableExportJobError('Product export job is missing target product id');
@@ -275,7 +321,8 @@ export const lambdaHandler = withTelemetry(async (event: SQSEvent): Promise<SQSB
 
 				artifact = await generateProductArtifact({
 					product,
-					format: parsedMessage.format,
+					format: toDocumentFormat(parsedMessage.format),
+					target: processingJob.target,
 				});
 				s3Key = `${EXPORTS_PREFIX}/products/${processingJob.workspaceId.toString()}/${jobId.toString()}/${artifact.fileName}`;
 			} else if (processingJob.target === 'report') {
@@ -286,9 +333,19 @@ export const lambdaHandler = withTelemetry(async (event: SQSEvent): Promise<SQSB
 				artifact = await generateReportArtifact({
 					reportParams: processingJob.reportParams,
 					workspaceId: processingJob.workspaceId,
-					format: parsedMessage.format,
+					format: toDocumentFormat(parsedMessage.format),
 				});
 				s3Key = `${EXPORTS_PREFIX}/reports/${processingJob.workspaceId.toString()}/${jobId.toString()}/${artifact.fileName}`;
+			} else if (processingJob.target === 'audit_log') {
+				if (!processingJob.auditLogFilters) {
+					throw new NonRetryableExportJobError('Audit log export job is missing filters');
+				}
+
+				artifact = await generateAuditLogArtifact({
+					filters: processingJob.auditLogFilters,
+					workspaceId: processingJob.workspaceId,
+				});
+				s3Key = `${EXPORTS_PREFIX}/audit-logs/${processingJob.workspaceId.toString()}/${jobId.toString()}/${artifact.fileName}`;
 			} else {
 				throw new NonRetryableExportJobError('Unsupported export job target');
 			}
@@ -301,6 +358,7 @@ export const lambdaHandler = withTelemetry(async (event: SQSEvent): Promise<SQSB
 
 			await markExportJobCompleted({
 				jobId,
+				workspaceId: processingJob.workspaceId,
 				s3Key,
 				fileName: artifact.fileName,
 				contentType: artifact.contentType,
@@ -322,9 +380,10 @@ export const lambdaHandler = withTelemetry(async (event: SQSEvent): Promise<SQSB
 			}
 
 			if (parsedMessage?.jobId && shouldStopRetry && ObjectId.isValid(parsedMessage.jobId)) {
-				await markExportJobFailed({
-					jobId: new ObjectId(parsedMessage.jobId),
-					errorMessage: toFailureMessage(error),
+				const failedJobId = new ObjectId(parsedMessage.jobId);
+				await markExportJobFailed({ jobId: failedJobId, errorMessage: toFailureMessage(error) });
+				await recordUsageForCompletedExportJob(failedJobId).catch((billingError) => {
+					logError('Failed to bill completed export job', billingError, { jobId: parsedMessage?.jobId });
 				});
 			}
 

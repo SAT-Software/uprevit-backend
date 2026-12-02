@@ -1,10 +1,19 @@
-import type { Worksheet } from "exceljs";
+import type { Workbook, Worksheet } from "exceljs";
 import { Product } from "../models/product";
 import { applyStandardStyling } from "./exportExcelStyling";
 import transformUniverExcelData from "./transformUniverExcelData";
 import { applyWorkbookCellFormats } from "./workbookCellFormat";
 import { logError } from "./logger";
-import { createPresignedGetUrlMap, createStandardSymbolPresignedGetUrlMap } from "./s3-storage";
+import {
+	fetchExportImage,
+	getPreferredLabelTagImageUrl,
+	isLikelyWebpUrl,
+	isWebpBytes,
+	loadSignedUrlMap,
+	resolveImageUrl,
+	WORKBOOK_TAB_SOURCES,
+	type WorkbookTabTarget,
+} from "./productExportAssets";
 
 require("core-js/modules/es.promise");
 require("core-js/modules/es.string.includes");
@@ -44,117 +53,6 @@ type WorkbookImageAsset = {
 	heightPx?: number;
 };
 
-const toOptionalString = (value: unknown): string | undefined => {
-	if (typeof value !== "string") return undefined;
-	const trimmed = value.trim();
-	return trimmed.length > 0 ? trimmed : undefined;
-};
-
-const toS3Key = (value: unknown): string | undefined => {
-	const parsed = toOptionalString(value);
-	if (!parsed) return undefined;
-	return parsed.startsWith("uploads/") ? parsed : undefined;
-};
-
-const resolveImageUrl = (
-	imageValue: unknown,
-	keyValue: unknown,
-	signedUrlMap: Map<string, string>,
-): string | undefined => {
-	const directUrl = toOptionalString(imageValue);
-	const explicitKey = toOptionalString(keyValue);
-	const keyFromImage = toS3Key(directUrl);
-	const s3Key = explicitKey || keyFromImage;
-
-	if (s3Key) {
-		const signedUrl = signedUrlMap.get(s3Key);
-		if (signedUrl) return signedUrl;
-		if (directUrl && !directUrl.startsWith("uploads/")) return directUrl;
-		return undefined;
-	}
-
-	return directUrl;
-};
-
-const getPreferredLabelTagImageUrl = (
-	item: Product["label_tags"]["data"][number],
-	signedUrlMap: Map<string, string>,
-): string | undefined => {
-	const taggedImageUrl = resolveImageUrl(item.tagged_image, item.tagged_image_key, signedUrlMap);
-	if (taggedImageUrl) return taggedImageUrl;
-	return resolveImageUrl(item.image, item.key, signedUrlMap);
-};
-
-const collectProductImageS3Keys = (productData: Product): string[] => {
-	const keys = new Set<string>();
-	const addKey = (value: unknown) => {
-		const key = toS3Key(value);
-		if (key) keys.add(key);
-	};
-
-	(productData.label_components?.data || []).forEach((item) => {
-		addKey(item.key);
-		addKey(item.image);
-	});
-
-	(productData.symbols_graphics?.data || []).forEach((item) => {
-		addKey(item.key);
-		addKey(item.image);
-	});
-
-	(productData.label_tags?.data || []).forEach((item) => {
-		addKey(item.key);
-		addKey(item.image);
-		addKey(item.tagged_image_key);
-		addKey(item.tagged_image);
-	});
-
-	return [...keys];
-};
-
-const loadSignedUrlMap = async (productData: Product): Promise<Map<string, string>> => {
-	const s3Keys = collectProductImageS3Keys(productData);
-	const standardSymbolKeys = (productData.symbols_graphics?.data || [])
-		.filter((item) => item.standard_symbol_id || item.standard_ref_number)
-		.map((item) => item.key)
-		.filter((key): key is string => Boolean(key));
-
-	try {
-		const maps = await Promise.all([
-			createPresignedGetUrlMap(s3Keys, { workspaceId: productData.workspace_id }),
-			createStandardSymbolPresignedGetUrlMap(standardSymbolKeys),
-		]);
-		return new Map(maps.flatMap((map) => [...map]));
-	} catch (error) {
-		logError("Failed to sign product image URLs for Excel export", error);
-		return new Map<string, string>();
-	}
-};
-
-const isLikelyWebpUrl = (url: string): boolean => {
-	const normalized = url.toLowerCase();
-	if (normalized.startsWith("data:image/webp")) return true;
-
-	try {
-		return new URL(url).pathname.toLowerCase().endsWith(".webp");
-	} catch {
-		return normalized.split("?")[0].split("#")[0].endsWith(".webp");
-	}
-};
-
-const isWebpBytes = (bytes: Uint8Array): boolean => {
-	if (bytes.length < 12) return false;
-	return (
-		bytes[0] === 0x52 &&
-		bytes[1] === 0x49 &&
-		bytes[2] === 0x46 &&
-		bytes[3] === 0x46 &&
-		bytes[8] === 0x57 &&
-		bytes[9] === 0x45 &&
-		bytes[10] === 0x42 &&
-		bytes[11] === 0x50
-	);
-};
 
 const detectImageExtension = (
 	bytes: Uint8Array,
@@ -268,11 +166,11 @@ const fetchWorkbookImageAsset = async (workbook: any, url: string): Promise<Work
 	if (isLikelyWebpUrl(url)) return { placeholderText: IMAGE_PLACEHOLDER_TEXT };
 
 	try {
-		const response = await fetch(url);
-		if (!response.ok) return { placeholderText: "Image unavailable" };
+		const fetched = await fetchExportImage(url);
+		if (!fetched) return { placeholderText: "Image unavailable" };
 
-		const bytes = new Uint8Array(await response.arrayBuffer());
-		const extension = detectImageExtension(bytes, response.headers.get("content-type"), url);
+		const { bytes } = fetched;
+		const extension = detectImageExtension(bytes, fetched.contentType, url);
 
 		if (extension === "webp") return { placeholderText: IMAGE_PLACEHOLDER_TEXT };
 		if (!extension) return { placeholderText: "Unsupported image" };
@@ -435,6 +333,56 @@ const attachSheetImages = ({
 		});
 	}
 };
+
+/**
+ * Adds one documentation workbook tab to an Excel workbook, keeping the layout note the importer reads.
+ * @param {Workbook} workbook Workbook
+ * @param {string} title Sheet title
+ * @param {unknown} source Tab workbook data
+ */
+export const appendWorkbookSheet = (workbook: Workbook, title: string, source: unknown): void => {
+	const transformed = transformUniverExcelData(source);
+	const sheets = transformed.sheets.length ? transformed.sheets : [{ name: 'Sheet1', data: [], merges: [] }];
+	for (const sheetData of sheets) {
+		const base = (sheets.length === 1 && sheetData.name === "Sheet1" ? title : `${title} - ${sheetData.name}`).replace(/[\\/?:*\[\]]/g, ' ').slice(0, 31).replace(/^'+|'+$/g, '') || 'Sheet';
+		let name = base;
+		let suffix = 2;
+		while (workbook.worksheets.some((sheet: Worksheet) => sheet.name.toLowerCase() === name.toLowerCase())) {
+			const tail = ` (${suffix++})`;
+			name = base.slice(0, 31 - tail.length).replace(/^'+|'+$/g, '') + tail;
+		}
+		const sheet = workbook.addWorksheet(name, { pageSetup: { paperSize: 9, orientation: 'landscape' } });
+		sheetData.data.forEach(row => sheet.addRow(row));
+		sheetData.merges.forEach(merge => sheet.mergeCells(merge));
+		applyStandardStyling(sheet);
+		applyWorkbookCellFormats(sheet, sheetData.formats);
+		applyWorkbookSizing(sheet, sheetData);
+		const firstCell = sheet.getCell('A1');
+		const existingNote = firstCell.note;
+		const noteTexts = typeof existingNote === 'string' ? [{ text: existingNote }] : existingNote?.texts ?? [];
+		firstCell.note = { texts: [...noteTexts, { text: '\nuprevit:layout:v1:' + ('headerOffset' in sheetData ? sheetData.headerOffset ?? 0 : 0) }] };
+	}
+};
+
+/**
+ * Exports one documentation tab as a workbook.
+ * @param {Product} product Product version
+ * @param {WorkbookTabTarget} target Tab to export
+ * @return {Promise<Buffer | null>} Workbook buffer, or null when generation fails
+ */
+export async function generateWorkbookTabExcelExport(product: Product, target: WorkbookTabTarget) {
+	try {
+		const workbook = new ExcelJS.Workbook();
+		workbook.creator = 'Uprevit';
+		workbook.created = new Date();
+		const { title, source } = WORKBOOK_TAB_SOURCES[target];
+		appendWorkbookSheet(workbook, title, source(product));
+		return Buffer.from(await workbook.xlsx.writeBuffer());
+	} catch (error) {
+		logError('Workbook tab Excel export failed', error, { target });
+		return null;
+	}
+}
 
 /**
  * Generates an Excel export of product data.
@@ -688,31 +636,8 @@ export async function generateProductExcelExport(productData: Product) {
 		mergeSheetImageRows(otherComponentsSheet, otherComponentsImageRows);
 		otherComponentsSheet.getRow(1).font = { bold: true };
 
-		const appendWorkbook = (title: string, source: unknown) => {
-			const transformed = transformUniverExcelData(source);
-			const sheets = transformed.sheets.length ? transformed.sheets : [{ name: 'Sheet1', data: [], merges: [] }];
-			for (const sheetData of sheets) {
-				const base = (sheets.length === 1 && sheetData.name === "Sheet1" ? title : `${title} - ${sheetData.name}`).replace(/[\\/?:*\[\]]/g, ' ').slice(0, 31).replace(/^'+|'+$/g, '') || 'Sheet';
-				let name = base;
-				let suffix = 2;
-				while (workbook.worksheets.some((sheet: Worksheet) => sheet.name.toLowerCase() === name.toLowerCase())) {
-					const tail = ` (${suffix++})`;
-					name = base.slice(0, 31 - tail.length).replace(/^'+|'+$/g, '') + tail;
-				}
-				const sheet = workbook.addWorksheet(name, { pageSetup: { paperSize: 9, orientation: 'landscape' } });
-				sheetData.data.forEach(row => sheet.addRow(row));
-				sheetData.merges.forEach(merge => sheet.mergeCells(merge));
-				applyStandardStyling(sheet);
-				applyWorkbookCellFormats(sheet, sheetData.formats);
-				applyWorkbookSizing(sheet, sheetData);
-				const firstCell = sheet.getCell('A1');
-				const existingNote = firstCell.note;
-				const noteTexts = typeof existingNote === 'string' ? [{ text: existingNote }] : existingNote?.texts ?? [];
-				firstCell.note = { texts: [...noteTexts, { text: '\nuprevit:layout:v1:' + ('headerOffset' in sheetData ? sheetData.headerOffset ?? 0 : 0) }] };
-			}
-		};
-		appendWorkbook('Product Specifications', productData.product_data?.data);
-		appendWorkbook('Operational Data', productData.operational_parameters?.data);
+		appendWorkbookSheet(workbook, 'Product Specifications', productData.product_data?.data);
+		appendWorkbookSheet(workbook, 'Operational Data', productData.operational_parameters?.data);
 
 		const labelTagsSheet = workbook.addWorksheet("Label Tags", {
 			pageSetup: { paperSize: 9, orientation: "landscape" },

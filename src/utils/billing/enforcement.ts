@@ -1,11 +1,54 @@
 import { ObjectId } from 'mongodb';
 import type { Workspace } from '../../models/workspace';
 import { getDb } from '../db';
+import { sumPendingUploadGrantBytes } from './uploadGrants';
 import { getBillingAccountByWorkspaceId, normalizeLimits } from './billingAccounts';
 import { resolveEffectiveLimits } from './effectiveLimits';
 import { bytesToGb, gbToBytes, resolveUsagePeriod } from './billingPeriod';
 import { countActiveExportJobs } from '../exportJobs';
-import { aggregateUsageForPeriod, countActiveWorkspaceSeats } from './usageRecording';
+import { logError } from '../logger';
+import { aggregateUsageForPeriod, countActiveSeatsByClass, type SeatClass } from './usageRecording';
+
+export const MAX_INVITES_PER_DAY = 100;
+
+export const INVITE_COUNTERS_COLLECTION = 'workspaceInviteCounters';
+
+const inviteCounters = async () =>
+	(await getDb()).collection<{ _id: string; count: number }>(INVITE_COUNTERS_COLLECTION);
+
+const inviteCounterId = (workspaceId: ObjectId, at = new Date()) => `${workspaceId}:${at.toISOString().slice(0, 10)}`;
+
+const reserveDailyInvites = async (
+	workspaceId: ObjectId,
+	quantity: number,
+	reservedAt: Date,
+	retried = false,
+): Promise<boolean> => {
+	if (quantity > MAX_INVITES_PER_DAY) return false;
+	try {
+		await (await inviteCounters()).updateOne(
+			{ _id: inviteCounterId(workspaceId, reservedAt), count: { $lte: MAX_INVITES_PER_DAY - quantity } },
+			{ $inc: { count: quantity } },
+			{ upsert: true },
+		);
+		return true;
+	} catch (error) {
+		if ((error as { code?: number }).code !== 11000) throw error;
+		return retried ? false : reserveDailyInvites(workspaceId, quantity, reservedAt, true);
+	}
+};
+
+export const releaseDailyInvites = async (workspaceId: ObjectId, quantity: number, reservedAt: Date): Promise<void> => {
+	if (quantity <= 0) return;
+	try {
+		await (await inviteCounters()).updateOne(
+			{ _id: inviteCounterId(workspaceId, reservedAt), count: { $gte: quantity } },
+			{ $inc: { count: -quantity } },
+		);
+	} catch (error) {
+		logError('Failed to release daily invite slots', error, { workspaceId: workspaceId.toString(), quantity });
+	}
+};
 
 type EnforceableUsageMetric = 'completed_export' | 'upload_bytes';
 
@@ -46,6 +89,7 @@ export const assertUsageActionAllowed = async (
 	workspaceId: ObjectId,
 	action: 'invite' | 'export' | 'upload',
 	additionalQuantity?: number,
+	reservedAt = new Date(),
 ): Promise<{ allowed: true } | { allowed: false; reason: string }> => {
 	const workspace = await getWorkspaceById(workspaceId);
 	if (!workspace) return { allowed: false, reason: 'Workspace not found' };
@@ -54,6 +98,12 @@ export const assertUsageActionAllowed = async (
 	}
 	if (isWorkspaceUsageFrozen(workspace)) {
 		return { allowed: false, reason: 'Workspace usage is frozen' };
+	}
+
+	if (action === 'invite') {
+		if (!(await reserveDailyInvites(workspaceId, additionalQuantity ?? 1, reservedAt))) {
+			return { allowed: false, reason: 'Daily invite limit reached for this workspace' };
+		}
 	}
 
 	if (action === 'export') {
@@ -73,6 +123,7 @@ export const checkMetricLimit = async (
 	workspaceId: ObjectId,
 	metric: EnforceableUsageMetric,
 	additionalQuantity = 0,
+	committingUploadKeys: string[] = [],
 ): Promise<MetricLimitCheck> => {
 	const account = await getBillingAccountByWorkspaceId(workspaceId);
 	if (!account) {
@@ -99,7 +150,7 @@ export const checkMetricLimit = async (
 		used = usage.exports + pendingExports;
 		limit = limits.exports;
 	} else {
-		used = usage.uploadBytes;
+		used = usage.uploadBytes + await sumPendingUploadGrantBytes(workspaceId, committingUploadKeys);
 		limit = gbToBytes(limits.uploadGb);
 	}
 
@@ -157,8 +208,29 @@ export const checkMetricLimit = async (
 	};
 };
 
+const findSeatLimitReason = async (
+	workspaceId: ObjectId,
+	seatClass: SeatClass,
+	additionalActiveSeats: number,
+): Promise<string | null> => {
+	if (seatClass === 'manager') return null;
+	const account = await getBillingAccountByWorkspaceId(workspaceId);
+	if (!account) return null;
+	const limits = await resolveEffectiveLimits(account);
+	if (!limits.enabled || limits.enforcementMode === 'overage') return null;
+
+	const activeSeats = await countActiveSeatsByClass(workspaceId);
+	if (seatClass === 'approver') {
+		return activeSeats.approver + additionalActiveSeats > limits.approverSeats
+			? 'Approver seat limit reached for this workspace'
+			: null;
+	}
+	return activeSeats.full + additionalActiveSeats > limits.seats ? 'Seat limit reached for this workspace' : null;
+};
+
 export const assertSeatActivationAllowed = async (
 	workspaceId: ObjectId,
+	seatClass: SeatClass,
 	additionalActiveSeats = 1,
 ): Promise<{ allowed: true } | { allowed: false; reason: string }> => {
 	const workspace = await getWorkspaceById(workspaceId);
@@ -170,45 +242,22 @@ export const assertSeatActivationAllowed = async (
 		return { allowed: false, reason: 'Workspace usage is frozen' };
 	}
 
-	const account = await getBillingAccountByWorkspaceId(workspaceId);
-	if (!account) return { allowed: true };
-
-	const limits = await resolveEffectiveLimits(account);
-	const activeSeats = await countActiveWorkspaceSeats(workspaceId);
-	const projectedActiveSeats = activeSeats + additionalActiveSeats;
-
-	if (!limits.enabled || limits.enforcementMode === 'overage') {
-		return { allowed: true };
-	}
-
-	if (projectedActiveSeats > limits.seats) {
-		return { allowed: false, reason: 'Seat limit reached for this workspace' };
-	}
-
-	return { allowed: true };
+	const reason = await findSeatLimitReason(workspaceId, seatClass, additionalActiveSeats);
+	return reason ? { allowed: false, reason } : { allowed: true };
 };
 
 export const verifySeatLimitAfterActivation = async (
 	workspaceId: ObjectId,
+	seatClass: SeatClass,
 ): Promise<{ allowed: true } | { allowed: false; reason: string }> => {
-	const account = await getBillingAccountByWorkspaceId(workspaceId);
-	if (!account) return { allowed: true };
-	const limits = await resolveEffectiveLimits(account);
-	if (!limits.enabled || limits.enforcementMode === 'overage') {
-		return { allowed: true };
-	}
-
-	const activeSeats = await countActiveWorkspaceSeats(workspaceId);
-	if (activeSeats > limits.seats) {
-		return { allowed: false, reason: 'Seat limit reached for this workspace' };
-	}
-
-	return { allowed: true };
+	const reason = await findSeatLimitReason(workspaceId, seatClass, 0);
+	return reason ? { allowed: false, reason } : { allowed: true };
 };
 
 export const checkUploadWouldExceedLimit = async (
 	workspaceId: ObjectId,
 	sizeBytes: number,
-): Promise<MetricLimitCheck> => checkMetricLimit(workspaceId, 'upload_bytes', sizeBytes);
+	committingUploadKeys: string[] = [],
+): Promise<MetricLimitCheck> => checkMetricLimit(workspaceId, 'upload_bytes', sizeBytes, committingUploadKeys);
 
 export const formatUploadLimit = (bytes: number): string => `${bytesToGb(bytes).toFixed(2)} GB`;

@@ -3,6 +3,7 @@ import { LabelTag, LegendItem } from "../../../types/products/label-tags";
 import { ResponseWrapper } from "../../../utils/responseWrapper";
 import { validateAllObjectIds, validateMissingFields, validateObjectIds, validateTab } from "../../../utils/validationUtils";
 import { ObjectId } from "mongodb";
+import { toPersistedUploadKey, withPersistedUploadKeys } from "../../../utils/s3-storage";
 
 type LabelTagReturn = {
     updateQuery: Record<string, unknown>;
@@ -30,7 +31,7 @@ export function addLabelTag(
 		}
 
 		const componentsWithIds = newLabelTag.map(label => ({
-			...label,
+			...withPersistedUploadKeys(label, ['image', 'key', 'tagged_image', 'tagged_image_key']),
 			_id: new ObjectId(),
 		}));
 
@@ -84,9 +85,9 @@ export function updateLabelTag(
 				'label_tags.data.$[elem].description': updatedLabelTag.description
 			}),
 			'label_tags.data.$[elem].type': updatedLabelTag.type,
-			'label_tags.data.$[elem].image': updatedLabelTag.image,
+			'label_tags.data.$[elem].image': toPersistedUploadKey(updatedLabelTag.image),
 			...(updatedLabelTag.key !== undefined && {
-				'label_tags.data.$[elem].key': updatedLabelTag.key,
+				'label_tags.data.$[elem].key': toPersistedUploadKey(updatedLabelTag.key),
 			}),
 		}, arrayFilters: [{'elem._id': new ObjectId(updatedLabelTag.id!)}]}
 
@@ -150,43 +151,6 @@ export function deleteLabelTag(
 }
 
 /**
- * Handles the update of label tags tab completion status.
- * @param {UpdateLabelTagsTabCompletion} inputData - The data object containing the tab completion status.
- * @param {string} tab - The current tab being updated.
- * @param {string} action - The action being performed.
- * @return {LabelTagReturn} An object containing the update query, updated data, and any validation error.
- */
-export function updateLabelTagsTabCompletion(
-	inputData: { tab_completed: boolean },
-	tab: string,
-	action: string,
-): Omit<LabelTagReturn, 'updatedData'> & { updatedData: { tab_completed: boolean } } {
-	try {
-		const isValidatedTab = validateTab(tab, 'label-tags', action);
-		if (isValidatedTab) throw new Error(isValidatedTab.body);
-
-		if (typeof inputData.tab_completed !== 'boolean') throw new Error('tab_completed must be a boolean value.');
-
-		const updateQuery = { $set: { 'label_tags.tab_completed': inputData.tab_completed } };
-		const updatedData = { tab_completed: inputData.tab_completed };
-
-		return { updateQuery, updatedData, error: null };
-	} catch (error) {
-		if (error instanceof Error)
-			return {
-				updateQuery: {},
-				updatedData: { tab_completed: false },
-				error: ResponseWrapper.badRequest(error.message),
-			};
-		return {
-			updateQuery: {},
-			updatedData: { tab_completed: false },
-			error: ResponseWrapper.internalServerError('Failed to update label tags tab completion'),
-		};
-	}
-}
-
-/**
  * @param {object} inputData
  * @param {string} tab
  * @param {string} action
@@ -204,7 +168,10 @@ export function updateLabelTagTaggedImage(
 		const missingFieldsValidation = validateMissingFields({ id: inputData.id });
 		if (missingFieldsValidation) throw new Error(missingFieldsValidation.body);
 
-		if (!inputData.tagged_image && !inputData.tagged_image_key) {
+		const taggedImage = toPersistedUploadKey(inputData.tagged_image);
+		const taggedImageKey = toPersistedUploadKey(inputData.tagged_image_key);
+
+		if (!taggedImage && !taggedImageKey) {
 			throw new Error('At least one of tagged_image or tagged_image_key is required.');
 		}
 
@@ -213,12 +180,12 @@ export function updateLabelTagTaggedImage(
 
 		const setFields: Record<string, unknown> = {};
 
-		if (inputData.tagged_image !== undefined) {
-			setFields['label_tags.data.$[elem].tagged_image'] = inputData.tagged_image;
+		if (taggedImage !== undefined) {
+			setFields['label_tags.data.$[elem].tagged_image'] = taggedImage;
 		}
 
-		if (inputData.tagged_image_key !== undefined) {
-			setFields['label_tags.data.$[elem].tagged_image_key'] = inputData.tagged_image_key;
+		if (taggedImageKey !== undefined) {
+			setFields['label_tags.data.$[elem].tagged_image_key'] = taggedImageKey;
 		}
 
 		if (inputData.annotation_state !== undefined) {
@@ -232,8 +199,8 @@ export function updateLabelTagTaggedImage(
 
 		const updatedData = {
 			id: inputData.id,
-			tagged_image: inputData.tagged_image,
-			tagged_image_key: inputData.tagged_image_key,
+			tagged_image: taggedImage,
+			tagged_image_key: taggedImageKey,
 			annotation_state: inputData.annotation_state,
 		};
 

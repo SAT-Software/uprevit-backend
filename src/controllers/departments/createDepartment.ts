@@ -19,7 +19,7 @@ import { withTelemetry } from '../../utils/telemetry';
 
 export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> => {
 	try {
-		const tenantResult = await requireTenantContext(event);
+		const tenantResult = await requireTenantContext(event, { requireEditor: true });
 		if (!tenantResult.ok) return tenantResult.response;
 
 		const { context, auth } = tenantResult;
@@ -37,7 +37,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		const missingFieldsResult = validateMissingFields({
 			'department_name': input.department_name,
 			'department_description': input.department_description,
-			'admin_id': input.admin_id.toString(),
+			'admin_id': input.admin_id,
 		});
 		if (missingFieldsResult) return missingFieldsResult;
 
@@ -95,9 +95,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 
 		await recordCommittedUploadIfNew({
 			workspaceId: workspaceObjectId,
-			previousKey: '',
 			newKey: normalizedDepartmentImage,
-			sizeBytes: input.imageSizeBytes ?? input.sizeBytes,
 			metadata: { assetType: 'department_image' },
 		});
 

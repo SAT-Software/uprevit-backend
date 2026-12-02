@@ -5,10 +5,29 @@ jest.mock('../../utils/db', () => ({
 	getDb: jest.fn(),
 }));
 
+jest.mock('../../utils/billing/uploadGrants', () => ({
+	clearUploadGrant: jest.fn(async () => undefined),
+	markUploadGrantMetered: jest.fn(async () => undefined),
+	sumPendingUploadGrantBytes: jest.fn(async () => 0),
+	getUploadGrants: jest.fn(),
+}));
+
+jest.mock('../../utils/s3-storage', () => ({
+	...(jest.requireActual('../../utils/s3-storage') as object),
+	headUploadObject: jest.fn(),
+}));
+
 const dbModule = jest.requireMock('../../utils/db') as any;
+const s3Storage = jest.requireMock('../../utils/s3-storage') as any;
+
+const groupUsage = (events: { metric: string; quantity: number }[]) => Object.entries(
+	events.reduce<Record<string, number>>((totals, event) => ({ ...totals, [event.metric]: (totals[event.metric] ?? 0) + event.quantity }), {}),
+).map(([_id, total]) => ({ _id, total }));
 
 const defaultCollectionFallback = () => ({
 	countDocuments: jest.fn(async () => 0),
+	updateOne: jest.fn(async () => ({})),
+	aggregate: jest.fn(() => ({ toArray: jest.fn(async () => [{ _id: 'user', count: 0 }]) })),
 	createIndex: jest.fn(async () => undefined),
 	findOne: jest.fn(async () => null),
 	find: jest.fn(() => ({ toArray: jest.fn(async () => []) })),
@@ -18,6 +37,7 @@ const {
 	assertSeatActivationAllowed,
 	assertUsageActionAllowed,
 	checkMetricLimit,
+	releaseDailyInvites,
 	isWorkspaceAccessFrozen,
 	isWorkspaceUsageFrozen,
 	verifySeatLimitAfterActivation,
@@ -37,7 +57,6 @@ const { createBillingAccountForWorkspace, DEFAULT_LIMITS, getBillingAccountByWor
 const {
 	assertNewUploadCommitsAllowed,
 	collectUploadCommitsFromValue,
-	isNewUploadKey,
 	normalizeSizeBytes,
 	recordCommittedUploadBytes,
 	recordCommittedUploadIfNew,
@@ -91,11 +110,39 @@ describe('billing period helpers', () => {
 				currentTermStart: termStart,
 				currentTermEnd: termEnd,
 			},
-		});
+		}, new Date('2026-06-15T00:00:00.000Z'));
 
 		expect(period.source).toBe('chargebee');
 		expect(period.periodStart.toISOString()).toBe(termStart.toISOString());
 		expect(period.periodEnd.toISOString()).toBe(termEnd.toISOString());
+	});
+
+	it('rolls an expired monthly Chargebee term forward', () => {
+		const period = resolveUsagePeriod({
+			billingCadence: 'monthly',
+			createdAt: new Date('2025-01-01T00:00:00.000Z'),
+			chargebee: {
+				currentTermStart: new Date('2026-06-01T00:00:00.000Z'),
+				currentTermEnd: new Date('2026-06-30T23:59:59.999Z'),
+			},
+		}, new Date('2026-08-10T00:00:00.000Z'));
+
+		expect(period.source).toBe('chargebee');
+		expect(period.periodStart.toISOString()).toBe('2026-08-01T00:00:00.000Z');
+		expect(period.periodEnd.toISOString()).toBe('2026-08-31T23:59:59.999Z');
+	});
+
+	it('rolls an expired yearly Chargebee term forward', () => {
+		const period = resolveUsagePeriod({
+			billingCadence: 'yearly',
+			createdAt: new Date('2025-01-01T00:00:00.000Z'),
+			chargebee: {
+				currentTermStart: new Date('2025-03-01T00:00:00.000Z'),
+				currentTermEnd: new Date('2026-02-28T23:59:59.999Z'),
+			},
+		}, new Date('2026-05-01T00:00:00.000Z'));
+
+		expect(period.periodStart.toISOString()).toBe('2026-03-01T00:00:00.000Z');
 	});
 
 	it('resolves the current period from stored anchor and createdAt fallback', () => {
@@ -174,13 +221,14 @@ describe('metric enforcement', () => {
 				}
 				if (name === 'usageEvents') {
 					return {
-						find: jest.fn(() => ({ toArray: jest.fn(async () => [{ metric: 'completed_export', quantity: 999 }]) })),
+						aggregate: jest.fn(() => ({ toArray: jest.fn(async () => groupUsage([{ metric: 'completed_export', quantity: 999 }])) })),
 						createIndex: jest.fn(async () => undefined),
 					};
 				}
 				if (name === 'users') {
 					return {
 						countDocuments: jest.fn(async () => 0),
+						aggregate: jest.fn(() => ({ toArray: jest.fn(async () => [{ _id: 'user', count: 0 }]) })),
 					};
 				}
 				return defaultCollectionFallback();
@@ -201,6 +249,7 @@ describe('metric enforcement', () => {
 							enabled: true,
 							enforcementMode: 'block',
 							seats: 1,
+							approverSeats: 0,
 							exports: 1,
 							uploadGb: 1,
 							ssoAllowed: false,
@@ -210,11 +259,11 @@ describe('metric enforcement', () => {
 				}
 				if (name === 'usageEvents') {
 					return {
-						find: jest.fn(() => ({
-							toArray: jest.fn(async () => [
+						aggregate: jest.fn(() => ({
+							toArray: jest.fn(async () => groupUsage([
 								{ metric: 'completed_export', quantity: 1 },
 								{ metric: 'upload_bytes', quantity: 0 },
-							]),
+							])),
 						})),
 						createIndex: jest.fn(async () => undefined),
 					};
@@ -222,6 +271,7 @@ describe('metric enforcement', () => {
 				if (name === 'users') {
 					return {
 						countDocuments: jest.fn(async () => 0),
+						aggregate: jest.fn(() => ({ toArray: jest.fn(async () => [{ _id: 'user', count: 0 }]) })),
 					};
 				}
 				return defaultCollectionFallback();
@@ -249,6 +299,7 @@ describe('metric enforcement', () => {
 							enabled: true,
 							enforcementMode: 'block',
 							seats: 5,
+							approverSeats: 0,
 							exports: 5,
 							uploadGb: 10,
 							ssoAllowed: false,
@@ -258,10 +309,10 @@ describe('metric enforcement', () => {
 				}
 				if (name === 'usageEvents') {
 					return {
-						find: jest.fn(() => ({
-							toArray: jest.fn(async () => [
+						aggregate: jest.fn(() => ({
+							toArray: jest.fn(async () => groupUsage([
 								{ metric: 'completed_export', quantity: 5 },
-							]),
+							])),
 						})),
 						createIndex: jest.fn(async () => undefined),
 					};
@@ -269,6 +320,7 @@ describe('metric enforcement', () => {
 				if (name === 'users') {
 					return {
 						countDocuments: jest.fn(async () => 1),
+						aggregate: jest.fn(() => ({ toArray: jest.fn(async () => [{ _id: 'user', count: 1 }]) })),
 					};
 				}
 				return defaultCollectionFallback();
@@ -290,6 +342,7 @@ describe('metric enforcement', () => {
 								enabled: true,
 								enforcementMode: 'block',
 								seats: 5,
+								approverSeats: 0,
 								exports: 5,
 								uploadGb: 10,
 								ssoAllowed: false,
@@ -305,10 +358,10 @@ describe('metric enforcement', () => {
 				}
 				if (name === 'usageEvents') {
 					return {
-						find: jest.fn(() => ({
-							toArray: jest.fn(async () => [
+						aggregate: jest.fn(() => ({
+							toArray: jest.fn(async () => groupUsage([
 								{ metric: 'completed_export', quantity: 3 },
-							]),
+							])),
 						})),
 						createIndex: jest.fn(async () => undefined),
 					};
@@ -316,12 +369,14 @@ describe('metric enforcement', () => {
 				if (name === 'exportJobs') {
 					return {
 						countDocuments: jest.fn(async () => 3),
+						aggregate: jest.fn(() => ({ toArray: jest.fn(async () => [{ _id: 'user', count: 3 }]) })),
 						createIndex: jest.fn(async () => undefined),
 					};
 				}
 				if (name === 'users') {
 					return {
 						countDocuments: jest.fn(async () => 0),
+						aggregate: jest.fn(() => ({ toArray: jest.fn(async () => [{ _id: 'user', count: 0 }]) })),
 					};
 				}
 				return defaultCollectionFallback();
@@ -348,6 +403,7 @@ describe('metric enforcement', () => {
 							enabled: true,
 							enforcementMode: 'block',
 							seats: 2,
+							approverSeats: 0,
 							exports: 10,
 							uploadGb: 10,
 							ssoAllowed: false,
@@ -357,10 +413,10 @@ describe('metric enforcement', () => {
 				}
 				if (name === 'usageEvents') {
 					return {
-						find: jest.fn(() => ({
-							toArray: jest.fn(async () => [
+						aggregate: jest.fn(() => ({
+							toArray: jest.fn(async () => groupUsage([
 								{ metric: 'activated_seat_month', quantity: 2 },
-							]),
+							])),
 						})),
 						createIndex: jest.fn(async () => undefined),
 					};
@@ -374,6 +430,77 @@ describe('metric enforcement', () => {
 
 		expect(atLimit.allowed).toBe(true);
 		expect(underLimit.allowed).toBe(true);
+	});
+
+	it('reserves invites atomically against the daily workspace cap', async () => {
+		const updateOne = jest.fn(async () => ({}))
+			.mockResolvedValueOnce({})
+			.mockRejectedValueOnce({ code: 11000 })
+			.mockRejectedValueOnce({ code: 11000 })
+			.mockRejectedValueOnce({ code: 11000 })
+			.mockResolvedValueOnce({});
+		dbModule.getDb.mockResolvedValue({
+			collection: jest.fn((name: string) => (name === 'workspaces'
+				? { findOne: jest.fn(async () => ({ _id: workspaceId })) }
+				: { ...defaultCollectionFallback(), updateOne })),
+		});
+
+		await expect(assertUsageActionAllowed(workspaceId, 'invite', 2)).resolves.toEqual({ allowed: true });
+		await expect(assertUsageActionAllowed(workspaceId, 'invite', 2)).resolves.toEqual({
+			allowed: false,
+			reason: 'Daily invite limit reached for this workspace',
+		});
+		await expect(assertUsageActionAllowed(workspaceId, 'invite', 101)).resolves.toMatchObject({ allowed: false });
+		await expect(assertUsageActionAllowed(workspaceId, 'invite', 1)).resolves.toEqual({ allowed: true });
+		expect(updateOne).toHaveBeenCalledWith(
+			expect.objectContaining({ count: { $lte: 98 } }),
+			{ $inc: { count: 2 } },
+			{ upsert: true },
+		);
+	});
+
+	it('releases unused invite slots on the day they were reserved', async () => {
+		const updateOne = jest.fn(async () => ({}));
+		dbModule.getDb.mockResolvedValue({ collection: jest.fn(() => ({ updateOne })) });
+		const reservedAt = new Date('2026-11-16T23:59:59.000Z');
+
+		await releaseDailyInvites(workspaceId, 0, reservedAt);
+		await releaseDailyInvites(workspaceId, 3, reservedAt);
+
+		expect(updateOne).toHaveBeenCalledTimes(1);
+		expect(updateOne).toHaveBeenCalledWith(
+			{ _id: `${workspaceId}:2026-11-16`, count: { $gte: 3 } },
+			{ $inc: { count: -3 } },
+		);
+	});
+
+	it('reserves and releases invites on the same counter day', async () => {
+		const updateOne = jest.fn(async () => ({}));
+		dbModule.getDb.mockResolvedValue({
+			collection: jest.fn((name: string) => (name === 'workspaces'
+				? { findOne: jest.fn(async () => ({ _id: workspaceId })) }
+				: { updateOne })),
+		});
+		const reservedAt = new Date('2026-11-16T23:59:59.000Z');
+
+		await assertUsageActionAllowed(workspaceId, 'invite', 2, reservedAt);
+
+		expect(updateOne).toHaveBeenCalledWith(
+			expect.objectContaining({ _id: `${workspaceId}:2026-11-16` }),
+			{ $inc: { count: 2 } },
+			{ upsert: true },
+		);
+		await releaseDailyInvites(workspaceId, 2, reservedAt);
+		expect(updateOne).toHaveBeenLastCalledWith(
+			{ _id: `${workspaceId}:2026-11-16`, count: { $gte: 2 } },
+			{ $inc: { count: -2 } },
+		);
+	});
+
+	it('does not throw when releasing invite slots fails', async () => {
+		dbModule.getDb.mockResolvedValue({ collection: jest.fn(() => ({ updateOne: jest.fn(async () => { throw new Error('down'); }) })) });
+
+		await expect(releaseDailyInvites(workspaceId, 1, new Date())).resolves.toBeUndefined();
 	});
 
 	it('blocks activation at the active-seat limit in block mode', async () => {
@@ -390,6 +517,7 @@ describe('metric enforcement', () => {
 							enabled: true,
 							enforcementMode: 'block',
 							seats: 2,
+							approverSeats: 0,
 							exports: 10,
 							uploadGb: 10,
 							ssoAllowed: false,
@@ -400,13 +528,14 @@ describe('metric enforcement', () => {
 				if (name === 'users') {
 					return {
 						countDocuments: jest.fn(async () => 2),
+						aggregate: jest.fn(() => ({ toArray: jest.fn(async () => [{ _id: 'user', count: 2 }]) })),
 					};
 				}
 				return defaultCollectionFallback();
 			}),
 		});
 
-		const result = await assertSeatActivationAllowed(workspaceId, 1);
+		const result = await assertSeatActivationAllowed(workspaceId, 'full');
 
 		expect(result.allowed).toBe(false);
 	});
@@ -425,6 +554,7 @@ describe('metric enforcement', () => {
 							enabled: true,
 							enforcementMode: 'overage',
 							seats: 2,
+							approverSeats: 0,
 							exports: 10,
 							uploadGb: 10,
 							ssoAllowed: false,
@@ -435,13 +565,14 @@ describe('metric enforcement', () => {
 				if (name === 'users') {
 					return {
 						countDocuments: jest.fn(async () => 2),
+						aggregate: jest.fn(() => ({ toArray: jest.fn(async () => [{ _id: 'user', count: 2 }]) })),
 					};
 				}
 				return defaultCollectionFallback();
 			}),
 		});
 
-		const result = await assertSeatActivationAllowed(workspaceId, 1);
+		const result = await assertSeatActivationAllowed(workspaceId, 'full');
 
 		expect(result.allowed).toBe(true);
 	});
@@ -460,6 +591,7 @@ describe('metric enforcement', () => {
 							enabled: false,
 							enforcementMode: 'block',
 							seats: 2,
+							approverSeats: 0,
 							exports: 10,
 							uploadGb: 10,
 							ssoAllowed: false,
@@ -470,13 +602,14 @@ describe('metric enforcement', () => {
 				if (name === 'users') {
 					return {
 						countDocuments: jest.fn(async () => 2),
+						aggregate: jest.fn(() => ({ toArray: jest.fn(async () => [{ _id: 'user', count: 2 }]) })),
 					};
 				}
 				return defaultCollectionFallback();
 			}),
 		});
 
-		const result = await assertSeatActivationAllowed(workspaceId, 1);
+		const result = await assertSeatActivationAllowed(workspaceId, 'full');
 
 		expect(result.allowed).toBe(true);
 	});
@@ -495,6 +628,7 @@ describe('metric enforcement', () => {
 							enabled: true,
 							enforcementMode: 'block',
 							seats: 5,
+							approverSeats: 0,
 							exports: 10,
 							uploadGb: 10,
 							ssoAllowed: false,
@@ -505,13 +639,14 @@ describe('metric enforcement', () => {
 				if (name === 'users') {
 					return {
 						countDocuments: jest.fn(async () => 4),
+						aggregate: jest.fn(() => ({ toArray: jest.fn(async () => [{ _id: 'user', count: 4 }]) })),
 					};
 				}
 				return defaultCollectionFallback();
 			}),
 		});
 
-		const result = await assertSeatActivationAllowed(workspaceId, 1);
+		const result = await assertSeatActivationAllowed(workspaceId, 'full');
 
 		expect(result.allowed).toBe(true);
 	});
@@ -525,6 +660,7 @@ describe('metric enforcement', () => {
 							enabled: true,
 							enforcementMode: 'block',
 							seats: 1,
+							approverSeats: 0,
 							exports: 10,
 							uploadGb: 10,
 							ssoAllowed: false,
@@ -535,13 +671,14 @@ describe('metric enforcement', () => {
 				if (name === 'users') {
 					return {
 						countDocuments: jest.fn(async () => 2),
+						aggregate: jest.fn(() => ({ toArray: jest.fn(async () => [{ _id: 'user', count: 2 }]) })),
 					};
 				}
 				return defaultCollectionFallback();
 			}),
 		});
 
-		const result = await verifySeatLimitAfterActivation(workspaceId);
+		const result = await verifySeatLimitAfterActivation(workspaceId, 'full');
 
 		expect(result.allowed).toBe(false);
 		expect(result.reason).toContain('Seat limit reached');
@@ -556,6 +693,7 @@ describe('metric enforcement', () => {
 							enabled: true,
 							enforcementMode: 'block',
 							seats: 5,
+							approverSeats: 0,
 							exports: 1,
 							uploadGb: 10,
 							ssoAllowed: false,
@@ -565,8 +703,8 @@ describe('metric enforcement', () => {
 				}
 				if (name === 'usageEvents') {
 					return {
-						find: jest.fn(() => ({
-							toArray: jest.fn(async () => [{ metric: 'completed_export', quantity: 1 }]),
+						aggregate: jest.fn(() => ({
+							toArray: jest.fn(async () => groupUsage([{ metric: 'completed_export', quantity: 1 }])),
 						})),
 						createIndex: jest.fn(async () => undefined),
 					};
@@ -574,6 +712,7 @@ describe('metric enforcement', () => {
 				if (name === 'users') {
 					return {
 						countDocuments: jest.fn(async () => 0),
+						aggregate: jest.fn(() => ({ toArray: jest.fn(async () => [{ _id: 'user', count: 0 }]) })),
 					};
 				}
 				return defaultCollectionFallback();
@@ -642,12 +781,6 @@ describe('upload commit helpers', () => {
 		expect(normalizeSizeBytes(-1)).toBeUndefined();
 	});
 
-	it('detects new upload keys', () => {
-		expect(isNewUploadKey('', 'uploads/ws/file.png')).toBe(true);
-		expect(isNewUploadKey('uploads/ws/file.png', 'uploads/ws/file.png')).toBe(false);
-		expect(isNewUploadKey('uploads/ws/old.png', 'uploads/ws/new.png')).toBe(true);
-	});
-
 	it('collects upload commits from nested payloads', () => {
 		const commits = collectUploadCommitsFromValue([
 			{ key: 'uploads/ws/product/a.png', sizeBytes: 100 },
@@ -655,8 +788,8 @@ describe('upload commit helpers', () => {
 		]);
 
 		expect(commits).toEqual([
-			{ key: 'uploads/ws/product/a.png', sizeBytes: 100 },
-			{ key: 'uploads/ws/product/tagged.png', sizeBytes: 250 },
+			{ key: 'uploads/ws/product/a.png' },
+			{ key: 'uploads/ws/product/tagged.png' },
 		]);
 	});
 
@@ -677,14 +810,14 @@ describe('upload commit helpers', () => {
 		);
 	});
 
-	it('skips recording when asset key is unchanged', async () => {
-		await recordCommittedUploadIfNew({
-			workspaceId,
-			previousKey: 'uploads/ws/logo.png',
-			newKey: 'uploads/ws/logo.png',
-			sizeBytes: 2048,
+	it('skips recording an upload that is already recorded', async () => {
+		dbModule.getDb.mockResolvedValue({
+			collection: jest.fn(() => ({ findOne: jest.fn(async () => ({ _id: new ObjectId() })) })),
 		});
 
+		await recordCommittedUploadIfNew({ workspaceId, newKey: `uploads/${workspaceId.toString()}/logo.png` });
+
+		expect(s3Storage.headUploadObject).not.toHaveBeenCalled();
 		expect(recordUsageSpy).not.toHaveBeenCalled();
 	});
 
@@ -692,16 +825,19 @@ describe('upload commit helpers', () => {
 		dbModule.getDb.mockResolvedValue({
 			collection: jest.fn(() => ({
 				findOne: jest.fn(async ({ idempotencyKey }: { idempotencyKey: string }) => (
-					idempotencyKey === 'upload:uploads/ws/product/existing.png'
+					idempotencyKey === `upload:uploads/${workspaceId.toString()}/product/existing.png`
 						? { idempotencyKey }
 						: null
 				)),
 			})),
 		});
 
+		s3Storage.headUploadObject.mockResolvedValue({ contentType: 'image/png', sizeBytes: 250 });
+
 		const total = await sumNewUploadCommitBytes(workspaceId, [
-			{ key: 'uploads/ws/product/existing.png', sizeBytes: 100 },
-			{ key: 'uploads/ws/product/new.png', sizeBytes: 250 },
+			{ key: `uploads/${workspaceId.toString()}/product/existing.png`, sizeBytes: 100 },
+			{ key: `uploads/${workspaceId.toString()}/product/new.png` },
+			{ key: `uploads/${new ObjectId().toString()}/product/foreign.png` },
 		]);
 
 		expect(total).toBe(250);
@@ -721,6 +857,7 @@ describe('upload commit helpers', () => {
 				enabled: true,
 				enforcementMode: 'block',
 				seats: 1,
+				approverSeats: 0,
 				exports: 1,
 				uploadGb: 0.001,
 				ssoAllowed: false,
@@ -732,10 +869,10 @@ describe('upload commit helpers', () => {
 				if (name === 'usageEvents') {
 					return {
 						findOne: jest.fn(async () => null),
-						find: jest.fn(() => ({
-							toArray: jest.fn(async () => [
+						aggregate: jest.fn(() => ({
+							toArray: jest.fn(async () => groupUsage([
 								{ metric: 'upload_bytes', quantity: gbToBytes(0.001) - 1 },
-							]),
+							])),
 						})),
 						createIndex: jest.fn(async () => undefined),
 					};
@@ -743,6 +880,7 @@ describe('upload commit helpers', () => {
 				if (name === 'users') {
 					return {
 						countDocuments: jest.fn(async () => 0),
+						aggregate: jest.fn(() => ({ toArray: jest.fn(async () => [{ _id: 'user', count: 0 }]) })),
 					};
 				}
 				return {
@@ -751,8 +889,10 @@ describe('upload commit helpers', () => {
 			}),
 		});
 
+		s3Storage.headUploadObject.mockResolvedValue({ contentType: 'image/png', sizeBytes: 2048 });
+
 		const result = await assertNewUploadCommitsAllowed(workspaceId, [
-			{ key: 'uploads/ws/product/new.png', sizeBytes: 2048 },
+			{ key: `uploads/${workspaceId.toString()}/product/new.png`, sizeBytes: 2048 },
 		]);
 
 		expect(result.allowed).toBe(false);
@@ -760,19 +900,35 @@ describe('upload commit helpers', () => {
 	});
 
 	it('records when asset key changes', async () => {
+		s3Storage.headUploadObject.mockResolvedValue({ contentType: 'image/png', sizeBytes: 2048 });
+
 		await recordCommittedUploadIfNew({
 			workspaceId,
-			previousKey: 'uploads/ws/logo-old.png',
-			newKey: 'uploads/ws/logo-new.png',
-			sizeBytes: 2048,
+			newKey: `uploads/${workspaceId.toString()}/logo-new.png`,
 		});
 
 		expect(recordUsageSpy).toHaveBeenCalledWith(
 			expect.objectContaining({
 				quantity: 2048,
-				idempotencyKey: 'upload:uploads/ws/logo-new.png',
+				idempotencyKey: `upload:uploads/${workspaceId.toString()}/logo-new.png`,
 			}),
 		);
+	});
+
+	it('records the stored object size, not a client size', async () => {
+		s3Storage.headUploadObject.mockResolvedValue({ contentType: 'image/png', sizeBytes: 5000 });
+
+		await recordCommittedUploadIfNew({ workspaceId, newKey: `uploads/${workspaceId.toString()}/avatar.png` });
+
+		expect(recordUsageSpy).toHaveBeenCalledWith(expect.objectContaining({ quantity: 5000 }));
+	});
+
+	it('skips recording when the object is not in storage', async () => {
+		s3Storage.headUploadObject.mockResolvedValue(null);
+
+		await recordCommittedUploadIfNew({ workspaceId, newKey: `uploads/${workspaceId.toString()}/missing.png` });
+
+		expect(recordUsageSpy).not.toHaveBeenCalled();
 	});
 });
 
@@ -789,6 +945,7 @@ describe('billing summaries', () => {
 			enabled: true,
 			enforcementMode: 'block',
 			seats: 5,
+			approverSeats: 0,
 			exports: 100,
 			uploadGb: 10,
 			ssoAllowed: false,
@@ -810,11 +967,11 @@ describe('billing summaries', () => {
 			collection: jest.fn((name: string) => {
 				if (name === 'usageEvents') {
 					return {
-						find: jest.fn(() => ({
-							toArray: jest.fn(async () => [
+						aggregate: jest.fn(() => ({
+							toArray: jest.fn(async () => groupUsage([
 								{ metric: 'activated_seat_month', quantity: 99 },
 								{ metric: 'completed_export', quantity: 2 },
-							]),
+							])),
 						})),
 						createIndex: jest.fn(async () => undefined),
 					};
@@ -822,6 +979,7 @@ describe('billing summaries', () => {
 				if (name === 'users') {
 					return {
 						countDocuments: jest.fn(async () => 3),
+						aggregate: jest.fn(() => ({ toArray: jest.fn(async () => [{ _id: 'admin', count: 1 }, { _id: 'approver', count: 1 }, { _id: null, count: 1 }]) })),
 					};
 				}
 				return {
@@ -836,9 +994,10 @@ describe('billing summaries', () => {
 			account: billingAccount,
 		});
 
-		expect(summary.usage.activeSeats).toBe(3);
+		expect(summary.usage.activeSeats).toBe(1);
+		expect(summary.usage.seatClasses).toEqual({ full: 1, approver: 1, manager: 1 });
 		expect(summary.usage.exports).toBe(2);
-		expect(summary.limitStatus.seats.used).toBe(3);
+		expect(summary.limitStatus.seats.used).toBe(1);
 	});
 
 	it('aggregates events by occurredAt when stored billing period differs from current term', async () => {
@@ -846,34 +1005,25 @@ describe('billing summaries', () => {
 		const stalePeriodStart = new Date('2025-01-01T00:00:00.000Z');
 		const stalePeriodEnd = new Date('2025-12-31T23:59:59.999Z');
 
+		const usageAggregate = jest.fn((_pipeline: unknown[]) => ({
+			toArray: jest.fn(async () => [
+				{ _id: 'completed_export', total: 5 },
+				{ _id: 'upload_bytes', total: 2048 },
+				{ _id: 'ignored_metric', total: 999 },
+			]),
+		}));
 		dbModule.getDb.mockResolvedValue({
 			collection: jest.fn((name: string) => {
 				if (name === 'usageEvents') {
 					return {
-						find: jest.fn(() => ({
-							toArray: jest.fn(async () => [
-								{
-									metric: 'completed_export',
-									quantity: 5,
-									billingPeriodStart: stalePeriodStart,
-									billingPeriodEnd: stalePeriodEnd,
-									occurredAt: new Date('2026-06-15T00:00:00.000Z'),
-								},
-								{
-									metric: 'upload_bytes',
-									quantity: 2048,
-									billingPeriodStart: stalePeriodStart,
-									billingPeriodEnd: stalePeriodEnd,
-									occurredAt: new Date('2026-06-16T00:00:00.000Z'),
-								},
-							]),
-						})),
+						aggregate: usageAggregate,
 						createIndex: jest.fn(async () => undefined),
 					};
 				}
 				if (name === 'users') {
 					return {
 						countDocuments: jest.fn(async () => 1),
+						aggregate: jest.fn(() => ({ toArray: jest.fn(async () => [{ _id: 'user', count: 1 }]) })),
 					};
 				}
 				return {
@@ -886,5 +1036,17 @@ describe('billing summaries', () => {
 
 		expect(totals.exports).toBe(5);
 		expect(totals.uploadBytes).toBe(2048);
+		expect(usageAggregate).toHaveBeenCalledWith([
+			{
+				$match: {
+					workspaceId,
+					$or: [
+						{ billingPeriodStart: periodStart, billingPeriodEnd: periodEnd },
+						{ occurredAt: { $gte: periodStart, $lte: periodEnd } },
+					],
+				},
+			},
+			{ $group: { _id: '$metric', total: { $sum: '$quantity' } } },
+		]);
 	});
 });

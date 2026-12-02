@@ -5,7 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.12.0] - 2026-12-01
+
+### Added
+
+- Added `GET /global-search?q=` that returns up to five active products, projects, departments, and workflows from the caller's workspace, backed by Atlas Search indexes created with `npm --prefix src run ensure:search-indexes`.
+- Added Approver and Manager workspace member access, member access dry-run validation, and a separate Approver seat limit (`usageLimits.approverSeats`), mirrored from the Chargebee Approver seat add-on set by `CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY` and `CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY`.
+- Added platform-admin `POST /platform-admin/workspaces/{workspaceId}/invoices/{invoiceId}/record-payment` to record an offline bank transfer for the amount due on a Chargebee invoice, audited as `billing.invoice.record_payment`.
+- Added workspace audit trail APIs and data retention policies (`npm --prefix src run migrate:retention-indexes`).
+- Added saved report queries, expanded report filter fields and operators, and multi-sheet workbook and S3 image presence filtering in report queries.
+- Added the Export Jobs module, workbook tab exports, product capabilities, product tab registry, docs chat quota enforcement, and dashboard monthly deltas and review metrics.
+- Added the public contact form submission endpoint with Cloudflare Turnstile verification and rate limiting, plus reply-to and structured fields in the SES email utility.
+- Added blog newsletter subscriptions with double opt-in, unsubscribe, and an SES broadcast pipeline (`npm --prefix src run newsletter:send-blog`).
+- Added backend unit tests to the CI deployment workflow.
+
+### Updated
+
+- Upgraded the Lambda runtime to Node.js 24, upgraded vulnerable backend dependencies, and switched SAM builds to parallel non-container makefile bundling.
+- Seat limits are checked per Seat Class: Admins and Users use Full seats, Approvers use Approver seats, and Manager-only members are free. Activations are checked again after saving and rolled back if they go over the limit.
+- `usage.activeSeats` now counts Full seats only, and `usage.seatClasses` returns active members per Seat Class.
+- Billing details, invoice, and invoice PDF endpoints require Manager access, and workspace admins can grant or remove Manager access on an Admin.
+- `POST /products/import/check` takes `projects` (names or project numbers) and matches each to an existing project by project number, then by name.
+- Redesigned product and report PDF/Excel exports, bound upload content types and server-enforced upload sizes, and migrated legacy external product images into tenant uploads (`npm --prefix src run migrate:legacy-product-images`).
+- Hardened API access control, per-route rate limiting, Chargebee webhooks, atomic daily invite reservations, upload verification metering, and tenant-scoped queries.
+- Improved backend list performance, deduplicated product lists, and improved billing webhook reliability and past-due/overdue invoice handling.
+- Updated package and lockfile versions to `0.12.0`.
+
+### Removed
+
+- Removed automatic department and project creation from `POST /products/import`; every imported product now requires the `project_id` of an existing project.
+- Removed manual `approverSeats` updates from the platform-admin billing account endpoint; `approverSeats` is mirrored from Chargebee.
 
 ## [0.11.0] - 2026-11-03
 

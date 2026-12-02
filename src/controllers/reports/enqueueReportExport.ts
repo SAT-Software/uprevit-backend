@@ -1,8 +1,7 @@
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { ObjectId } from 'mongodb';
-import { EXPORT_JOB_COLLECTION, EXPORT_JOB_FORMATS, type ExportJobFormat } from '../../models/exportJob';
-import { authenticateRequest } from '../../utils/authUtils';
-import { getAuthenticatedUserContext } from '../../utils/authenticatedUser';
+import { EXPORT_JOB_COLLECTION, type ExportJobFormat } from '../../models/exportJob';
+import { canEditWorkspaceData, READ_ONLY_MESSAGE, requireTenantContext } from '../../utils/tenantContext';
 import { getDb } from '../../utils/db';
 import { createQueuedExportJob } from '../../utils/exportJobs';
 import { enqueueExportJobMessage } from '../../utils/exportQueue';
@@ -14,6 +13,8 @@ import type { PersistedReportExportRequest, QueryCondition } from '../../types/r
 import { ALLOWED_SORT_FIELDS } from '../../types/reports';
 import { assertUsageActionAllowed } from '../../utils/billing/enforcement';
 import { withTelemetry } from '../../utils/telemetry';
+
+const REPORT_EXPORT_FORMATS: ExportJobFormat[] = ['pdf', 'excel'];
 
 type RequestBody = {
 	workspaceId?: string;
@@ -61,8 +62,8 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		const objectIdValidation = validateObjectIds({ workspaceId: body.workspaceId! });
 		if (objectIdValidation) return objectIdValidation;
 
-		if (typeof body.format !== 'string' || !EXPORT_JOB_FORMATS.includes(body.format as ExportJobFormat)) {
-			return ResponseWrapper.badRequest(`Request body must include 'format' and must be one of: ${EXPORT_JOB_FORMATS.join(', ')}`);
+		if (typeof body.format !== 'string' || !REPORT_EXPORT_FORMATS.includes(body.format as ExportJobFormat)) {
+			return ResponseWrapper.badRequest(`Request body must include 'format' and must be one of: ${REPORT_EXPORT_FORMATS.join(', ')}`);
 		}
 
 		format = body.format as ExportJobFormat;
@@ -95,18 +96,12 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			}
 		}
 
-		const auth = await authenticateRequest(event);
-		if (!auth.isValid) return auth.error;
+		const tenantResult = await requireTenantContext(event);
+		if (!tenantResult.ok) return tenantResult.response;
+		const { context: userContext } = tenantResult;
+		const { cognitoSub } = userContext;
 
-		const cognitoSub = auth.payload.sub;
-		if (!cognitoSub) {
-			return ResponseWrapper.unauthorized('Unauthorized');
-		}
-
-		const userContext = await getAuthenticatedUserContext(cognitoSub);
-		if (!userContext) {
-			return ResponseWrapper.unauthorized('Unable to resolve authenticated user context');
-		}
+		if (!canEditWorkspaceData(userContext)) return ResponseWrapper.forbidden(READ_ONLY_MESSAGE);
 
 		const requestedWorkspaceId = new ObjectId(body.workspaceId);
 		if (requestedWorkspaceId.toString() !== userContext.workspaceId.toString()) {

@@ -8,12 +8,14 @@ import {
 	type ExportJobStatus,
 	type ExportJobTarget,
 } from '../models/exportJob';
+import type { AuditLogExportFilters } from '../models/auditLogV2';
 import type { PersistedReportExportRequest } from '../types/reports';
 import { getDb } from './db';
 import { recordCompletedExport } from './billing/usageRecording';
 
 const DEFAULT_EXPORT_FILE_TTL_HOURS = 24;
 const EXPORT_JOBS_PAGE_LIMIT = 10;
+const STALE_PROCESSING_EXPORT_MS = 2 * 60 * 60 * 1000;
 const TERMINAL_EXPORT_JOB_STATUSES: ExportJobStatus[] = ['completed', 'failed'];
 export const ACTIVE_EXPORT_JOB_STATUSES: ExportJobStatus[] = ['queued', 'processing'];
 
@@ -93,6 +95,7 @@ export const createQueuedExportJob = async ({
 	requestedByUserId,
 	format,
 	reportParams,
+	auditLogFilters,
 	expiresAt,
 }: {
 	target: ExportJobTarget;
@@ -102,6 +105,7 @@ export const createQueuedExportJob = async ({
 	requestedByUserId?: ObjectId;
 	format: ExportJobFormat;
 	reportParams?: PersistedReportExportRequest;
+	auditLogFilters?: AuditLogExportFilters;
 	expiresAt?: Date;
 }): Promise<ExportJobDocument> => {
 	await ensureExportJobIndexes();
@@ -121,6 +125,7 @@ export const createQueuedExportJob = async ({
 		expiresAt: expiresAt ?? buildExportExpiryDate(now),
 		...(targetId ? { targetId } : {}),
 		...(reportParams ? { reportParams } : {}),
+		...(auditLogFilters ? { auditLogFilters } : {}),
 	};
 
 	const insertResult = await collection.insertOne(payload);
@@ -182,12 +187,14 @@ export const markExportJobProcessing = async ({
 
 export const markExportJobCompleted = async ({
 	jobId,
+	workspaceId,
 	s3Key,
 	fileName,
 	contentType,
 	completedAt,
 }: {
 	jobId: ObjectId;
+	workspaceId: ObjectId;
 	s3Key: string;
 	fileName: string;
 	contentType: string;
@@ -218,15 +225,17 @@ export const markExportJobCompleted = async ({
 		{ returnDocument: 'after' },
 	);
 
-	if (completedJob?.workspaceId) {
-		await recordCompletedExport({
-			workspaceId: completedJob.workspaceId,
-			jobId,
-			occurredAt: now,
-		});
-	}
+	if (completedJob) await recordCompletedExport({ workspaceId, jobId, occurredAt: now });
 
 	return completedJob;
+};
+
+export const recordUsageForCompletedExportJob = async (jobId: ObjectId): Promise<void> => {
+	const collection = await getCollection();
+	const job = await collection.findOne({ _id: jobId, status: 'completed' }, { projection: { workspaceId: 1, completedAt: 1 } });
+	if (job?.workspaceId) {
+		await recordCompletedExport({ workspaceId: job.workspaceId, jobId, occurredAt: job.completedAt ?? new Date() });
+	}
 };
 
 export const markExportJobFailed = async ({
@@ -273,7 +282,10 @@ export const countActiveExportJobs = async ({
 	const collection = await getCollection();
 	return collection.countDocuments({
 		workspaceId,
-		status: { $in: ACTIVE_EXPORT_JOB_STATUSES },
+		$or: [
+			{ status: 'queued' },
+			{ status: 'processing', startedAt: { $gte: new Date(Date.now() - STALE_PROCESSING_EXPORT_MS) } },
+		],
 		createdAt: { $gte: periodStart, $lte: periodEnd },
 	});
 };
@@ -298,7 +310,7 @@ export const getExportJobByIdForUser = async ({
 	jobId: ObjectId;
 	workspaceId: ObjectId;
 	requestedBySub: string;
-	target?: ExportJobTarget;
+	target?: ExportJobTarget | ExportJobTarget[];
 }): Promise<ExportJobDocument | null> => {
 	const collection = await getCollection();
 
@@ -306,7 +318,7 @@ export const getExportJobByIdForUser = async ({
 		_id: ObjectId;
 		workspaceId: ObjectId;
 		requestedBySub: string;
-		target?: ExportJobTarget;
+		target?: ExportJobTarget | { $in: ExportJobTarget[] };
 	} = {
 		_id: jobId,
 		workspaceId,
@@ -314,7 +326,7 @@ export const getExportJobByIdForUser = async ({
 	};
 
 	if (target) {
-		query.target = target;
+		query.target = Array.isArray(target) ? { $in: target } : target;
 	}
 
 	return collection.findOne(query);
@@ -331,7 +343,7 @@ export const listExportJobsForUser = async ({
 }: {
 	requestedBySub: string;
 	workspaceId?: ObjectId;
-	target?: ExportJobTarget;
+	target?: ExportJobTarget | ExportJobTarget[];
 	targetId?: ObjectId;
 	statuses?: ExportJobStatus[];
 	page?: number;
@@ -355,7 +367,7 @@ export const listExportJobsForUser = async ({
 	const query: {
 		requestedBySub: string;
 		workspaceId?: ObjectId;
-		target?: ExportJobTarget;
+		target?: ExportJobTarget | { $in: ExportJobTarget[] };
 		targetId?: ObjectId;
 		status?: { $in: ExportJobStatus[] };
 	} = {
@@ -367,7 +379,7 @@ export const listExportJobsForUser = async ({
 	}
 
 	if (target) {
-		query.target = target;
+		query.target = Array.isArray(target) ? { $in: target } : target;
 	}
 
 	if (targetId) {
@@ -381,7 +393,7 @@ export const listExportJobsForUser = async ({
 	const activeJobsQuery: {
 		requestedBySub: string;
 		workspaceId?: ObjectId;
-		target?: ExportJobTarget;
+		target?: ExportJobTarget | { $in: ExportJobTarget[] };
 		targetId?: ObjectId;
 		status: { $in: ExportJobStatus[] };
 	} = {
@@ -394,7 +406,7 @@ export const listExportJobsForUser = async ({
 	}
 
 	if (target) {
-		activeJobsQuery.target = target;
+		activeJobsQuery.target = Array.isArray(target) ? { $in: target } : target;
 	}
 
 	if (targetId) {

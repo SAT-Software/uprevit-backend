@@ -6,13 +6,13 @@ import { getDb } from "../../utils/db";
 import { logError } from "../../utils/logger";
 import { ResponseWrapper } from "../../utils/responseWrapper";
 import { validateMissingFields } from "../../utils/validationUtils";
-import { createPresignedUrl, type UploadScope } from "../../utils/s3-storage";
+import { createPresignedUrl, UPLOAD_MAX_BYTES, UPLOAD_URL_EXPIRES_IN_SECONDS, type UploadScope } from "../../utils/s3-storage";
+import { clearUploadGrant, recordUploadGrant } from "../../utils/billing/uploadGrants";
 import type { Product } from "../../models/product";
 import { assertUsageActionAllowed, checkUploadWouldExceedLimit } from "../../utils/billing/enforcement";
-import { canEditProduct, PRODUCT_EDIT_FORBIDDEN_MESSAGE } from "../../utils/productAccess";
-import { parseCognitoGroups } from "../../utils/tenantContext";
+import { denyProductContentEdit } from "../../utils/productAccess";
+import { canEditWorkspaceData, parseMemberGroups, READ_ONLY_MESSAGE } from "../../utils/tenantContext";
 import { ACTIVE_WORKFLOW_STATUSES } from "../../models/workflow";
-import { WORKFLOW_ATTACHMENT_MAX_BYTES } from "../../models/workflowDiscussion";
 import { canComment, getProductTeamIds } from "../../utils/workflowDiscussion";
 import { findWorkflow } from "../../utils/workflows";
 import { withTelemetry } from '../../utils/telemetry';
@@ -73,9 +73,11 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			return ResponseWrapper.badRequest(`Unsupported contentType: ${input.contentType}`);
 		}
 
-		const sizeBytes = typeof input.sizeBytes === 'number' && input.sizeBytes > 0
-			? Math.floor(input.sizeBytes)
-			: undefined;
+		const sizeBytes = input.sizeBytes;
+		if (!Number.isInteger(sizeBytes) || sizeBytes <= 0) return ResponseWrapper.badRequest('sizeBytes must be a positive integer.');
+		if (sizeBytes > UPLOAD_MAX_BYTES[uploadScope]) {
+			return ResponseWrapper.badRequest(`Files for this upload must be ${UPLOAD_MAX_BYTES[uploadScope] / (1024 * 1024)} MB or smaller.`);
+		}
 
 		const userContext = await getAuthenticatedUserContext(auth.payload.sub);
 
@@ -87,20 +89,23 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			const { uploadUrl, key } = await createPresignedUrl(input.fileName!, contentType, {
 				uploadScope,
 				pendingOwnerId: auth.payload.sub,
+				sizeBytes,
 			});
 
 			return ResponseWrapper.created({ message: "Presigned URL generated successfully.", uploadUrl, key, expiresIn: 3600 });
+		}
+
+		if (uploadScope === "source-files" && !canEditWorkspaceData(userContext)) {
+			return ResponseWrapper.forbidden(READ_ONLY_MESSAGE);
 		}
 
 		if (userContext.workspaceId) {
 			const uploadCheck = await assertUsageActionAllowed(userContext.workspaceId, 'upload');
 			if (!uploadCheck.allowed) return ResponseWrapper.forbidden(uploadCheck.reason);
 
-			if (sizeBytes) {
-				const limitCheck = await checkUploadWouldExceedLimit(userContext.workspaceId, sizeBytes);
-				if (!limitCheck.allowed) {
-					return ResponseWrapper.forbidden(limitCheck.reason ?? 'Upload limit reached');
-				}
+			const limitCheck = await checkUploadWouldExceedLimit(userContext.workspaceId, sizeBytes);
+			if (!limitCheck.allowed) {
+				return ResponseWrapper.forbidden(limitCheck.reason ?? 'Upload limit reached');
 			}
 		}
 
@@ -114,21 +119,21 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			const product = await db.collection<Product>('products').findOne({
 				_id: new ObjectId(productId),
 				workspace_id: userContext.workspaceId,
-			}, { projection: { owner_user_id: 1, contributor_user_ids: 1 } });
+			}, { projection: { owner_user_id: 1, contributor_user_ids: 1, status: 1, is_archived: 1, is_latest: 1 } });
 
 			if (!product) return ResponseWrapper.forbidden('You are not authorized to upload files for this product.');
-			const actor = { userId: userContext.userId, cognitoGroups: parseCognitoGroups(auth.payload['cognito:groups']) };
-			if (!canEditProduct(actor, product)) return ResponseWrapper.forbidden(PRODUCT_EDIT_FORBIDDEN_MESSAGE);
+			const actor = { userId: userContext.userId, userType: userContext.userType, cognitoGroups: parseMemberGroups(auth.payload['cognito:groups'], userContext.userType) };
+			const editDenied = denyProductContentEdit(actor, product);
+			if (editDenied) return editDenied;
 		}
 
 		let workflowId: string | undefined;
 		if (uploadScope === "workflow-attachments") {
-			if (sizeBytes && sizeBytes > WORKFLOW_ATTACHMENT_MAX_BYTES) return ResponseWrapper.badRequest('Each image must be 10 MB or smaller.');
 			const db = await getDb();
 			const workflow = await findWorkflow(db, userContext.workspaceId, typeof input.workflowId === "string" ? input.workflowId : undefined);
 			if (!workflow) return ResponseWrapper.notFound('Workflow not found.');
 			if (!ACTIVE_WORKFLOW_STATUSES.includes(workflow.status)) return ResponseWrapper.conflict('This workflow has already ended.');
-			const actor = { userId: userContext.userId, cognitoGroups: parseCognitoGroups(auth.payload['cognito:groups']) };
+			const actor = { userId: userContext.userId, cognitoGroups: parseMemberGroups(auth.payload['cognito:groups'], userContext.userType) };
 			if (!canComment(actor, workflow, await getProductTeamIds(db, workflow))) {
 				return ResponseWrapper.forbidden('Only people involved in this workflow can attach images.');
 			}
@@ -141,9 +146,23 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			productId,
 			workflowId,
 			userId: userContext.userId.toString(),
+			sizeBytes,
 		});
 
-		return ResponseWrapper.created({ message: "Presigned URL generated successfully.", uploadUrl, key, expiresIn: 3600 });
+		await recordUploadGrant({
+			key,
+			workspaceId: userContext.workspaceId,
+			sizeBytes,
+			contentType,
+			expiresAt: new Date(Date.now() + UPLOAD_URL_EXPIRES_IN_SECONDS * 1000),
+		});
+		const reservedCheck = await checkUploadWouldExceedLimit(userContext.workspaceId, 0);
+		if (!reservedCheck.allowed) {
+			await clearUploadGrant(key);
+			return ResponseWrapper.forbidden(reservedCheck.reason ?? 'Upload limit reached');
+		}
+
+		return ResponseWrapper.created({ message: "Presigned URL generated successfully.", uploadUrl, key, expiresIn: UPLOAD_URL_EXPIRES_IN_SECONDS });
 	} catch (error) {
 		logError('Failed to generate presigned upload URL', error);
 		return ResponseWrapper.internalServerError('Failed to generate presigned URL.');

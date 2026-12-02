@@ -10,9 +10,9 @@ import { recordAuditEvent } from "../../utils/auditLogV2";
 import type { AuditLogV2Change } from "../../models/auditLogV2";
 import { resolveWorkspaceProductName } from "../../utils/sourceFilesAudit";
 import { assertUsageActionAllowed, checkUploadWouldExceedLimit } from "../../utils/billing/enforcement";
-import { getBillingAccountByWorkspaceId, normalizeLimits } from "../../utils/billing/billingAccounts";
-import { recordCommittedUploadBytes } from "../../utils/billing/uploadCommit";
+import { hasRecordedUpload, recordCommittedUploadBytes } from "../../utils/billing/uploadCommit";
 import { withTelemetry } from '../../utils/telemetry';
+import { headUploadObject, sourceFileKeyPrefix } from "../../utils/s3-storage";
 
 /**
  * @param {APIGatewayProxyEvent} event
@@ -20,7 +20,7 @@ import { withTelemetry } from '../../utils/telemetry';
  */
 export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> => {
 	try {
-		const tenantResult = await requireTenantContext(event);
+		const tenantResult = await requireTenantContext(event, { requireEditor: true });
 		if (!tenantResult.ok) return tenantResult.response;
 
 		const { context, auth } = tenantResult;
@@ -35,12 +35,13 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		});
 		if (missingFieldsResult) return missingFieldsResult;
 
-		if (input.type === 'file' && !input.url && !input.key) {
-			return ResponseWrapper.badRequest("At least one of 'url' or 'key' is required for source files.");
-		}
-
 		const isValidEnum = validateEnum(['file', 'folder'], input.type)
 		if(isValidEnum) return isValidEnum
+
+		const key = typeof input.key === 'string' ? input.key.trim() : '';
+		if (input.type === 'file' && !key.startsWith(sourceFileKeyPrefix(context.workspaceId))) {
+			return ResponseWrapper.badRequest('A valid source file upload key is required.');
+		}
 
 		const objectIdValidation = validateAllObjectIds({
 			...(input.parentId && { 'parentId': input.parentId }),
@@ -48,21 +49,17 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		});
 		if (objectIdValidation) return objectIdValidation;
 
-		const sizeBytes = input.type === 'file' && typeof input.sizeBytes === 'number' && input.sizeBytes > 0
-			? Math.floor(input.sizeBytes)
-			: undefined;
-
+		let sizeBytes: number | undefined;
 		if (input.type === 'file') {
 			const uploadCheck = await assertUsageActionAllowed(context.workspaceId, 'upload');
 			if (!uploadCheck.allowed) return ResponseWrapper.forbidden(uploadCheck.reason);
 
-			const billingAccount = await getBillingAccountByWorkspaceId(context.workspaceId);
-			if (billingAccount && normalizeLimits(billingAccount).enabled && !sizeBytes) {
-				return ResponseWrapper.badRequest('sizeBytes is required for file uploads when usage limits are enabled');
-			}
+			const uploaded = await headUploadObject(key);
+			if (!uploaded?.sizeBytes) return ResponseWrapper.badRequest('The file was not uploaded. Upload it again.');
+			sizeBytes = uploaded.sizeBytes;
 
-			if (sizeBytes) {
-				const limitCheck = await checkUploadWouldExceedLimit(context.workspaceId, sizeBytes);
+			if (!(await hasRecordedUpload(key))) {
+				const limitCheck = await checkUploadWouldExceedLimit(context.workspaceId, sizeBytes, [key]);
 				if (!limitCheck.allowed) {
 					return ResponseWrapper.forbidden(limitCheck.reason ?? 'Upload limit reached');
 				}
@@ -108,6 +105,10 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 
 		if (existingFileOrFolder) return ResponseWrapper.conflict(`A ${existingFileOrFolder.type} with the same name already exists in this location.`);
 
+		if (input.type === 'file' && await sourceFilesCollection.findOne({ workspace_id: workspaceId, key })) {
+			return ResponseWrapper.conflict('This upload is already registered as a source file.');
+		}
+
 
 		const newSourceFile: SourceFile = {
 			_id: new ObjectId(),
@@ -117,13 +118,19 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			parentId: parentId,
 			...(input.type === 'folder' && productId && { product_id: productId }),
 			...(input.type === 'file' && {
-				...(input.url && { url: input.url }),
-				...(input.key && { key: input.key }),
+				key,
 				...(sizeBytes && { sizeBytes }),
 			}),
 		};
 
-		await sourceFilesCollection.insertOne(newSourceFile);
+		try {
+			await sourceFilesCollection.insertOne(newSourceFile);
+		} catch (error) {
+			if ((error as { code?: number }).code === 11000) {
+				return ResponseWrapper.conflict('This upload is already registered as a source file.');
+			}
+			throw error;
+		}
 
 		if (newSourceFile.type === 'file' && sizeBytes && newSourceFile.key) {
 			await recordCommittedUploadBytes({

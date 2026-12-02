@@ -2,22 +2,24 @@ import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { ObjectId } from 'mongodb';
 import {
 	EXPORT_JOB_COLLECTION,
-	EXPORT_JOB_FORMATS,
 	type ExportJobFormat,
 } from '../../models/exportJob';
 import type { Product } from '../../models/product';
-import { authenticateRequest } from '../../utils/authUtils';
 import { getDb } from '../../utils/db';
 import { enqueueExportJobMessage } from '../../utils/exportQueue';
 import { logError } from '../../utils/logger';
 import {
 	createQueuedProductExportJob,
+	isProductExportTarget,
+	PRODUCT_EXPORT_TARGETS,
 } from '../../utils/productExportJobs';
 import { ResponseWrapper } from '../../utils/responseWrapper';
 import { validateAllObjectIds } from '../../utils/validationUtils';
-import { getAuthenticatedUserContext } from '../../utils/authenticatedUser';
+import { canEditWorkspaceData, READ_ONLY_MESSAGE, requireTenantContext } from '../../utils/tenantContext';
 import { assertUsageActionAllowed } from '../../utils/billing/enforcement';
 import { withTelemetry } from '../../utils/telemetry';
+
+const PRODUCT_EXPORT_FORMATS: ExportJobFormat[] = ['pdf', 'excel'];
 
 /**
  * Queues a product export job from request body format.
@@ -47,15 +49,22 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			return ResponseWrapper.badRequest('Request body must be a JSON object');
 		}
 
-		const body = parsedBody as { format?: unknown };
-		if (typeof body.format !== 'string' || !EXPORT_JOB_FORMATS.includes(body.format as ExportJobFormat)) {
-			return ResponseWrapper.badRequest(`Request body must include 'format' and must be one of: ${EXPORT_JOB_FORMATS.join(', ')}`);
+		const body = parsedBody as { format?: unknown; target?: unknown };
+		if (typeof body.format !== 'string' || !PRODUCT_EXPORT_FORMATS.includes(body.format as ExportJobFormat)) {
+			return ResponseWrapper.badRequest(`Request body must include 'format' and must be one of: ${PRODUCT_EXPORT_FORMATS.join(', ')}`);
+		}
+
+		const target = body.target ?? 'product';
+		if (!isProductExportTarget(target)) {
+			return ResponseWrapper.badRequest(`target must be one of: ${PRODUCT_EXPORT_TARGETS.join(', ')}`);
 		}
 
 		format = body.format as ExportJobFormat;
 
-		const auth = await authenticateRequest(event);
-		if (!auth.isValid) return auth.error;
+		const tenantResult = await requireTenantContext(event);
+		if (!tenantResult.ok) return tenantResult.response;
+		const { context: userContext } = tenantResult;
+		const { cognitoSub } = userContext;
 
 		const productId = event.pathParameters?.productId;
 		if (!productId) return ResponseWrapper.badRequest("Product id - 'productId' is required in path parameters");
@@ -63,15 +72,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		const validationError = validateAllObjectIds({ productId });
 		if (validationError) return validationError;
 
-		const cognitoSub = auth.payload.sub;
-		if (!cognitoSub) {
-			return ResponseWrapper.unauthorized('Unauthorized');
-		}
-
-		const userContext = await getAuthenticatedUserContext(cognitoSub);
-		if (!userContext) {
-			return ResponseWrapper.unauthorized('Unable to resolve authenticated user context');
-		}
+		if (!canEditWorkspaceData(userContext)) return ResponseWrapper.forbidden(READ_ONLY_MESSAGE);
 
 		const db = await getDb();
 		const productObjectId = new ObjectId(productId);
@@ -97,13 +98,14 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			requestedBySub: cognitoSub,
 			requestedByUserId: userContext.userId,
 			format,
+			target,
 		});
 
 		try {
 			await enqueueExportJobMessage({
 				schemaVersion: 1,
 				jobId: job._id.toString(),
-				target: 'product',
+				target,
 				targetId: productObjectId.toString(),
 				workspaceId: product.workspace_id.toString(),
 				requestedBySub: cognitoSub,

@@ -2,12 +2,10 @@ import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { getDb } from '../../utils/db';
 import { Workspace } from '../../models/workspace';
 import { WORKFLOW_COMPLETION_MODES } from '../../models/workflow';
-import { AuditLog, AuditLogAction } from '../../models/auditLog';
-import { updateAuditLog } from '../../utils/auditLog';
-import { ObjectId } from 'mongodb';
+import { recordAuditEvent } from '../../utils/auditLogV2';
 import { ResponseWrapper } from '../../utils/responseWrapper';
 import { logError } from '../../utils/logger';
-import { validateAllObjectIds, validateMissingFields } from '../../utils/validationUtils';
+import { validateAllObjectIds } from '../../utils/validationUtils';
 import { normalizePersistedAssetReference } from '../../utils/s3-storage';
 import { recordCommittedUploadIfNew } from '../../utils/billing/uploadCommit';
 import { assertWorkspaceMatch, isWorkspaceAdmin, requireTenantContext } from '../../utils/tenantContext';
@@ -42,35 +40,23 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			return ResponseWrapper.badRequest('Invalid JSON in request body');
 		}
 
-		const settingsOnly = input.workspaceName === undefined
-			&& (input.defaultWorkflowCompletionMode !== undefined || input.supportReplayEnabled !== undefined);
-		const missingFieldsResult = validateMissingFields({
-			...(!settingsOnly && { 'workspaceName': input.workspaceName }),
-			'_id': input._id!.toString(),
-		});
-		
-		if (missingFieldsResult) {
-			return missingFieldsResult;
+		if (!input._id) {
+			return ResponseWrapper.badRequest('Missing required fields: _id');
 		}
 
 		const objectIdsResult = validateAllObjectIds({
-			'_id': input._id!,
+			'_id': input._id,
 		});
 
 		if (objectIdsResult) {
 			return objectIdsResult;
 		}
 
-		const workspaceMismatch = assertWorkspaceMatch(input._id!, context.workspaceId);
+		const workspaceMismatch = assertWorkspaceMatch(input._id, context.workspaceId);
 		if (workspaceMismatch) return workspaceMismatch;
 
-		if (input.userIds && input.userIds.length > 0) {
-			const invalidUserIds = input.userIds.filter((userId) => !ObjectId.isValid(userId));
-			if (invalidUserIds.length > 0) {
-				return ResponseWrapper.badRequest(
-					`Invalid user IDs format: ${invalidUserIds.join(', ')}. Must be valid MongoDB ObjectIds.`,
-				);
-			}
+		if (input.workspaceName !== undefined && (typeof input.workspaceName !== 'string' || !input.workspaceName.trim())) {
+			return ResponseWrapper.badRequest('workspaceName must be a non-empty string');
 		}
 
 		const db = await getDb();
@@ -83,21 +69,15 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			return ResponseWrapper.badRequest('Workspace not found');
 		}
 
-		const userObjectIds = input.userIds ? input.userIds.map((userId) => new ObjectId(userId)) : [];
-		const normalizedLogo = normalizePersistedAssetReference(input.logo, workspaceRecord.logo ?? '');
+		const updateFields: Partial<Workspace> = {};
+		for (const field of ['workspaceName', 'companyName', 'description'] as const) {
+			if (input[field] !== undefined) updateFields[field] = input[field];
+		}
 
-		const updateFields: Partial<Workspace> = settingsOnly ? {} : {
-			workspaceName: input.workspaceName,
-			companyName: input.companyName,
-			description: input.description,
-			logo: normalizedLogo,
-			plan: input.plan,
-			planId: input.planId,
-			planStart: input.planStart,
-			planEnd: input.planEnd,
-			cost: input.cost,
-			userIds: userObjectIds,
-		};
+		const normalizedLogo = input.logo === undefined
+			? undefined
+			: normalizePersistedAssetReference(input.logo, workspaceRecord.logo ?? '');
+		if (normalizedLogo !== undefined) updateFields.logo = normalizedLogo;
 
 		if (typeof input.memberListIncludeInactive === 'boolean') {
 			updateFields.memberListIncludeInactive = input.memberListIncludeInactive;
@@ -117,6 +97,10 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			updateFields.supportReplayEnabled = input.supportReplayEnabled;
 		}
 
+		if (Object.keys(updateFields).length === 0) {
+			return ResponseWrapper.badRequest('No workspace fields to update');
+		}
+
 		const workspace = await db.collection<Workspace>('workspaces').updateOne(
 			{
 				_id: context.workspaceId,
@@ -126,25 +110,28 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			},
 		);
 
-		const auditRecord: AuditLog = {
-			entity: 'workspace',
-			entityId: context.workspaceId.toString(),
-			action: AuditLogAction.UPDATE,
-			actionBy: auth.payload?.name?.toString()!,
-			actionAt: new Date(),
-			active: true,
-		};
-
-		await updateAuditLog(auditRecord);
-
-		await recordCommittedUploadIfNew({
-			workspaceId: context.workspaceId,
-			previousKey: workspaceRecord.logo,
-			newKey: normalizedLogo,
-			sizeBytes: (input as { logoSizeBytes?: number; sizeBytes?: number }).logoSizeBytes
-				?? (input as { sizeBytes?: number }).sizeBytes,
-			metadata: { assetType: 'workspace_logo' },
+		await recordAuditEvent({
+			workspaceId: context.workspaceId.toString(),
+			scope: { type: 'workspace', id: context.workspaceId.toString() },
+			entity: { type: 'workspace', id: context.workspaceId.toString() },
+			action: 'update',
+			eventKey: 'workspace.updated',
+			visibility: 'admin',
+			where: { module: 'workspace' },
+			auth: auth.payload,
+			before: { ...workspaceRecord },
+			after: { ...workspaceRecord, ...updateFields },
+			changedPaths: Object.keys(updateFields),
+			meta: { workspaceName: updateFields.workspaceName ?? workspaceRecord.workspaceName },
 		});
+
+		if (normalizedLogo !== undefined) {
+			await recordCommittedUploadIfNew({
+				workspaceId: context.workspaceId,
+				newKey: normalizedLogo,
+				metadata: { assetType: 'workspace_logo' },
+			});
+		}
 
 		return ResponseWrapper.success({
 			message: 'Workspace updated successfully',

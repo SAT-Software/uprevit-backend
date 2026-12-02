@@ -13,6 +13,8 @@ type ChargebeeEntityResponse<T> = {
 	[key: string]: T;
 };
 
+const CHARGEBEE_REQUEST_TIMEOUT_MS = 10_000;
+
 const getBaseUrl = (): string => {
 	const site = getChargebeeSite();
 	if (!site) throw new Error('Chargebee is not configured');
@@ -65,6 +67,7 @@ const chargebeeRequest = async <T>({
 			...(body ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
 		},
 		body: body ? encodeForm(body) : undefined,
+		signal: AbortSignal.timeout(CHARGEBEE_REQUEST_TIMEOUT_MS),
 	});
 
 	if (!response.ok) {
@@ -262,6 +265,24 @@ export const retrieveChargebeeInvoice = async (
 	const result = await chargebeeRequest<ChargebeeEntityResponse<ChargebeeInvoice>>({
 		method: 'GET',
 		path: `/invoices/${encodeURIComponent(invoiceId)}`,
+	});
+
+	return result.invoice;
+};
+
+export const recordChargebeeInvoicePayment = async (
+	invoiceId: string,
+	{ amount, referenceNumber }: { amount: number; referenceNumber?: string },
+): Promise<ChargebeeInvoice> => {
+	const result = await chargebeeRequest<ChargebeeEntityResponse<ChargebeeInvoice>>({
+		method: 'POST',
+		path: `/invoices/${encodeURIComponent(invoiceId)}/record_payment`,
+		body: {
+			'transaction[amount]': amount,
+			'transaction[payment_method]': 'bank_transfer',
+			'transaction[date]': Math.floor(Date.now() / 1000),
+			'transaction[reference_number]': referenceNumber,
+		},
 	});
 
 	return result.invoice;

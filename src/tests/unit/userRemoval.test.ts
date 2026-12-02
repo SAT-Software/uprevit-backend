@@ -16,10 +16,6 @@ jest.mock('../../utils/authUtils', () => ({
 	authenticateRequest: jest.fn(),
 }));
 
-jest.mock('../../utils/auditLog', () => ({
-	updateAuditLog: jest.fn(),
-}));
-
 jest.mock('../../utils/billing/enforcement', () => ({
 	assertWorkspaceAccessAllowed: jest.fn(async () => ({ allowed: true })),
 	assertSeatActivationAllowed: jest.fn(async () => ({ allowed: true })),
@@ -235,8 +231,8 @@ describe('userRemoval', () => {
 		});
 
 		expect(result.reactivated).toBe(true);
-		expect(billingEnforcement.assertSeatActivationAllowed).toHaveBeenCalledWith(workspaceId, 1);
-		expect(billingEnforcement.verifySeatLimitAfterActivation).toHaveBeenCalledWith(workspaceId);
+		expect(billingEnforcement.assertSeatActivationAllowed).toHaveBeenCalledWith(workspaceId, 'full');
+		expect(billingEnforcement.verifySeatLimitAfterActivation).toHaveBeenCalledWith(workspaceId, 'full');
 		expect(collections.workspaces.updateOne).toHaveBeenCalled();
 	});
 
@@ -332,6 +328,7 @@ describe('deleteUser handler', () => {
 			_id: actorUserId,
 			workspaceId,
 			status: 'active',
+			userType: 'admin',
 			cognitoSub: 'admin-sub',
 		});
 

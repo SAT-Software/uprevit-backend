@@ -51,6 +51,7 @@ describe('chargebee webhooks mirror', () => {
 			enabled: false,
 			enforcementMode: 'overage',
 			seats: 5,
+			approverSeats: 0,
 			exports: 100,
 			uploadGb: 10,
 			ssoAllowed: false,
@@ -178,31 +179,15 @@ describe('chargebee webhooks mirror', () => {
 		expect(update.sso?.enabled).toBe(true);
 	});
 
-	it('marks past due when due_invoices_count is positive', () => {
-		const update = buildChargebeeMirrorUpdate(baseAccount, {
-			id: 'sub_123',
-			customer_id: 'cust_123',
-			status: 'active',
-			due_invoices_count: 2,
-		});
+	it('keeps the stored past due flag when no invoice state is given', () => {
+		const subscription = { id: 'sub_123', customer_id: 'cust_123', status: 'active', due_invoices_count: 2 };
 
-		expect(update.pastDue).toBe(true);
-		expect(update.status).toBe('past_due');
-	});
+		expect(buildChargebeeMirrorUpdate(baseAccount, subscription).pastDue).toBe(false);
+		expect(buildChargebeeMirrorUpdate(baseAccount, subscription).status).toBe('active');
 
-	it('clears past due when due_invoices_count is zero', () => {
-		const update = buildChargebeeMirrorUpdate(
-			{ ...baseAccount, pastDue: true, status: 'past_due' },
-			{
-				id: 'sub_123',
-				customer_id: 'cust_123',
-				status: 'active',
-				due_invoices_count: 0,
-			},
-		);
-
-		expect(update.pastDue).toBe(false);
-		expect(update.status).toBe('active');
+		const pastDue = buildChargebeeMirrorUpdate({ ...baseAccount, pastDue: true }, subscription);
+		expect(pastDue.pastDue).toBe(true);
+		expect(pastDue.status).toBe('past_due');
 	});
 
 	it('honors explicit invoicePastDue override', () => {
@@ -262,6 +247,7 @@ describe('stale Chargebee subscription webhooks', () => {
 			enabled: true,
 			enforcementMode: 'overage',
 			seats: 5,
+			approverSeats: 0,
 			exports: 100,
 			uploadGb: 10,
 			ssoAllowed: false,
@@ -353,6 +339,7 @@ describe('syncPastDueFromChargebee', () => {
 			enabled: true,
 			enforcementMode: 'overage',
 			seats: 5,
+			approverSeats: 0,
 			exports: 100,
 			uploadGb: 10,
 			ssoAllowed: false,
@@ -443,6 +430,7 @@ describe('syncPastDueFromChargebee', () => {
 			expect.objectContaining({
 				$set: expect.objectContaining({
 					pastDue: false,
+					pastDueCheckAt: null,
 					status: 'active',
 				}),
 			}),
@@ -455,28 +443,63 @@ describe('claimChargebeeWebhook', () => {
 		jest.clearAllMocks();
 	});
 
-	it('returns claimed on first insert', async () => {
-		const insertOne = jest.fn<() => Promise<unknown>>().mockResolvedValue({ acknowledged: true });
+	const mockCollection = ({
+		insertOne = jest.fn<() => Promise<unknown>>().mockRejectedValue({ code: 11000 }),
+		findOneAndUpdate = jest.fn<() => Promise<unknown>>().mockResolvedValue(null),
+		findOne = jest.fn<() => Promise<unknown>>().mockResolvedValue({ status: 'processed' }),
+	} = {}) => {
 		mockGetDb.mockResolvedValue({
 			collection: jest.fn().mockReturnValue({
 				createIndex: jest.fn<() => Promise<unknown>>().mockResolvedValue(undefined),
 				insertOne,
+				findOneAndUpdate,
+				findOne,
 			}),
 		} as never);
+		return { insertOne, findOneAndUpdate, findOne };
+	};
+
+	it('returns claimed on first insert', async () => {
+		const { insertOne } = mockCollection({ insertOne: jest.fn<() => Promise<unknown>>().mockResolvedValue({ acknowledged: true }) });
 
 		await expect(claimChargebeeWebhook('evt_1', 'invoice_generated')).resolves.toBe('claimed');
-		expect(insertOne).toHaveBeenCalledWith(expect.objectContaining({ eventId: 'evt_1' }));
+		expect(insertOne).toHaveBeenCalledWith(expect.objectContaining({ eventId: 'evt_1', status: 'processing' }));
 	});
 
-	it('returns duplicate on unique index conflict', async () => {
-		const insertOne = jest.fn<() => Promise<unknown>>().mockRejectedValue({ code: 11000 });
-		mockGetDb.mockResolvedValue({
-			collection: jest.fn().mockReturnValue({
-				createIndex: jest.fn<() => Promise<unknown>>().mockResolvedValue(undefined),
-				insertOne,
-			}),
-		} as never);
+	it('returns duplicate for a processed event', async () => {
+		mockCollection();
 
 		await expect(claimChargebeeWebhook('evt_1', 'invoice_generated')).resolves.toBe('duplicate');
+	});
+
+	it('treats a legacy row without status as processed', async () => {
+		mockCollection({ findOne: jest.fn<() => Promise<unknown>>().mockResolvedValue({}) });
+
+		await expect(claimChargebeeWebhook('evt_1', 'invoice_generated')).resolves.toBe('duplicate');
+	});
+
+	it('reclaims a stale processing lease', async () => {
+		const now = new Date('2026-11-12T10:00:00.000Z');
+		const { findOneAndUpdate } = mockCollection({
+			findOneAndUpdate: jest.fn<() => Promise<unknown>>().mockResolvedValue({ eventId: 'evt_1' }),
+		});
+
+		await expect(claimChargebeeWebhook('evt_1', 'invoice_generated', now)).resolves.toBe('claimed');
+		expect(findOneAndUpdate).toHaveBeenCalledWith(
+			{ eventId: 'evt_1', status: 'processing', claimedAt: { $lt: new Date('2026-11-12T09:55:00.000Z') } },
+			{ $set: { claimedAt: now } },
+		);
+	});
+
+	it('returns in_progress when the claim row disappeared mid-retry', async () => {
+		mockCollection({ findOne: jest.fn<() => Promise<unknown>>().mockResolvedValue(null) });
+
+		await expect(claimChargebeeWebhook('evt_1', 'invoice_generated')).resolves.toBe('in_progress');
+	});
+
+	it('returns in_progress while a live lease is held', async () => {
+		mockCollection({ findOne: jest.fn<() => Promise<unknown>>().mockResolvedValue({ status: 'processing' }) });
+
+		await expect(claimChargebeeWebhook('evt_1', 'invoice_generated')).resolves.toBe('in_progress');
 	});
 });

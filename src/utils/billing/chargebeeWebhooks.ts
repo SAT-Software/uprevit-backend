@@ -6,7 +6,9 @@ import {
 	type BillingCadence,
 } from '../../models/billing';
 import { getDb } from '../db';
+import { logError } from '../logger';
 import {
+	getChargebeeApproverSeatAddonItemPriceIds,
 	getChargebeeSeatAddonItemPriceIds,
 	getChargebeeSsoAddonItemPriceIds,
 	isChargebeeConfigured,
@@ -14,10 +16,11 @@ import {
 import {
 	listChargebeeInvoicesForCustomer,
 	retrieveChargebeeSubscription,
+	type ChargebeeInvoice,
 	type ChargebeeSubscription,
 	type ChargebeeSubscriptionItem,
 } from './chargebeeClient';
-import { resolveInvoicePastDue } from './chargebeeBillingDetail';
+import { resolveInvoicePastDue, resolveNextInvoiceDeadline } from './chargebeeBillingDetail';
 import { limitsToUsageLimits, normalizeLimits } from './billingAccounts';
 
 export const CHARGEBEE_WEBHOOK_EVENTS_COLLECTION = 'chargebeeWebhookEvents';
@@ -42,23 +45,38 @@ const isDuplicateKeyError = (error: unknown): boolean =>
 	&& 'code' in error
 	&& (error as { code?: number }).code === 11000;
 
+const WEBHOOK_CLAIM_LEASE_MS = 5 * 60 * 1000;
+
 export const claimChargebeeWebhook = async (
 	eventId: string,
 	eventType: string,
-): Promise<'claimed' | 'duplicate'> => {
+	now: Date = new Date(),
+): Promise<'claimed' | 'duplicate' | 'in_progress'> => {
 	await ensureChargebeeWebhookIndexes();
-	const db = await getDb();
+	const collection = (await getDb()).collection(CHARGEBEE_WEBHOOK_EVENTS_COLLECTION);
 	try {
-		await db.collection(CHARGEBEE_WEBHOOK_EVENTS_COLLECTION).insertOne({
-			eventId,
-			eventType,
-			processedAt: new Date(),
-		});
+		await collection.insertOne({ eventId, eventType, status: 'processing', claimedAt: now });
 		return 'claimed';
 	} catch (error) {
-		if (isDuplicateKeyError(error)) return 'duplicate';
-		throw error;
+		if (!isDuplicateKeyError(error)) throw error;
 	}
+
+	const reclaimed = await collection.findOneAndUpdate(
+		{ eventId, status: 'processing', claimedAt: { $lt: new Date(now.getTime() - WEBHOOK_CLAIM_LEASE_MS) } },
+		{ $set: { claimedAt: now } },
+	);
+	if (reclaimed) return 'claimed';
+
+	const existing = await collection.findOne({ eventId }, { projection: { status: 1 } });
+	return !existing || existing.status === 'processing' ? 'in_progress' : 'duplicate';
+};
+
+export const completeChargebeeWebhookClaim = async (eventId: string): Promise<void> => {
+	const db = await getDb();
+	await db.collection(CHARGEBEE_WEBHOOK_EVENTS_COLLECTION).updateOne(
+		{ eventId },
+		{ $set: { status: 'processed', processedAt: new Date() } },
+	);
 };
 
 export const releaseChargebeeWebhookClaim = async (eventId: string): Promise<void> => {
@@ -147,13 +165,17 @@ export const buildChargebeeMirrorUpdate = (
 	subscription: ChargebeeSubscription,
 	options: { invoicePastDue?: boolean } = {},
 ): Partial<BillingAccount> => {
-	const invoicePastDue = options.invoicePastDue ?? (subscription.due_invoices_count ?? 0) > 0;
+	const invoicePastDue = options.invoicePastDue ?? account.pastDue;
 	const limits = normalizeLimits(account);
 	const items = subscriptionItems(subscription);
 	const seatItemPriceIds = getChargebeeSeatAddonItemPriceIds();
 	const ssoItemPriceIds = getChargebeeSsoAddonItemPriceIds();
 	const planItem = items.find((item) => item.item_type === 'plan') ?? items[0];
 	const resolvedSeats = resolveSubscriptionSeatQuantity(items, seatItemPriceIds, limits.seats);
+	const approverSeatItemPriceIds = getChargebeeApproverSeatAddonItemPriceIds();
+	const resolvedApproverSeats = approverSeatItemPriceIds.length > 0
+		? findAddonQuantity(items, approverSeatItemPriceIds) ?? 0
+		: limits.approverSeats;
 	const ssoPresent = hasAddon(items, ssoItemPriceIds);
 	const sso = account.sso ?? { enabled: false };
 	const now = new Date();
@@ -165,6 +187,7 @@ export const buildChargebeeMirrorUpdate = (
 		limits: {
 			...limits,
 			seats: resolvedSeats,
+			approverSeats: resolvedApproverSeats,
 			ssoAllowed: ssoPresent,
 		},
 		sso: ssoPresent
@@ -202,9 +225,15 @@ export const buildChargebeeMirrorUpdate = (
 	};
 };
 
+const CHARGEBEE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+
+export const asChargebeeId = (value: unknown): string | null =>
+	typeof value === 'string' && CHARGEBEE_ID_PATTERN.test(value) ? value : null;
+
 export const findBillingAccountByChargebeeCustomerId = async (
 	customerId: string,
 ): Promise<(BillingAccount & { _id: ObjectId }) | null> => {
+	if (!asChargebeeId(customerId)) return null;
 	const db = await getDb();
 	const account = await db.collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION).findOne({
 		'chargebee.customerId': customerId,
@@ -215,6 +244,7 @@ export const findBillingAccountByChargebeeCustomerId = async (
 export const findBillingAccountByChargebeeSubscriptionId = async (
 	subscriptionId: string,
 ): Promise<(BillingAccount & { _id: ObjectId }) | null> => {
+	if (!asChargebeeId(subscriptionId)) return null;
 	const db = await getDb();
 	const account = await db.collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION).findOne({
 		'chargebee.subscriptionId': subscriptionId,
@@ -225,14 +255,17 @@ export const findBillingAccountByChargebeeSubscriptionId = async (
 export const applyChargebeeSubscriptionMirror = async ({
 	account,
 	subscription,
-	invoicePastDue,
+	invoices,
 }: {
 	account: BillingAccount & { _id: ObjectId };
 	subscription: ChargebeeSubscription;
-	invoicePastDue?: boolean;
+	invoices?: ChargebeeInvoice[];
 }): Promise<BillingAccount & { _id: ObjectId }> => {
 	const db = await getDb();
-	const update = buildChargebeeMirrorUpdate(account, subscription, { invoicePastDue });
+	const update = buildChargebeeMirrorUpdate(account, subscription, {
+		invoicePastDue: resolveInvoicePastDue(account, invoices),
+	});
+	if (invoices) update.pastDueCheckAt = resolveNextInvoiceDeadline(invoices, account.netTermDays);
 
 	await db.collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION).updateOne(
 		{ _id: account._id },
@@ -252,19 +285,30 @@ export const syncPastDueFromChargebee = async (subscriptionId: string): Promise<
 
 	const subscription = await retrieveChargebeeSubscription(subscriptionId);
 	const customerId = account.chargebee?.customerId?.trim() ?? subscription.customer_id;
-	let invoicePastDue = resolveInvoicePastDue(subscription);
+	const invoices = customerId
+		? await listChargebeeInvoicesForCustomer(customerId)
+		: undefined;
 
-	if (customerId) {
+	await applyChargebeeSubscriptionMirror({ account, subscription, invoices });
+	return true;
+};
+
+export const refreshElapsedPastDueChecks = async (now = new Date()): Promise<number> => {
+	const db = await getDb();
+	const accounts = await db.collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION)
+		.find({ pastDueCheckAt: { $lte: now } }, { projection: { 'chargebee.subscriptionId': 1 } })
+		.toArray();
+	let refreshed = 0;
+	for (const account of accounts) {
+		const subscriptionId = account.chargebee?.subscriptionId?.trim();
+		if (!subscriptionId) continue;
 		try {
-			const invoices = await listChargebeeInvoicesForCustomer(customerId);
-			invoicePastDue = resolveInvoicePastDue(subscription, invoices);
-		} catch {
-			invoicePastDue = resolveInvoicePastDue(subscription);
+			if (await syncPastDueFromChargebee(subscriptionId)) refreshed += 1;
+		} catch (error) {
+			logError('Past due refresh failed', error);
 		}
 	}
-
-	await applyChargebeeSubscriptionMirror({ account, subscription, invoicePastDue });
-	return true;
+	return refreshed;
 };
 
 export const resolveLiveUsageLimits = async (

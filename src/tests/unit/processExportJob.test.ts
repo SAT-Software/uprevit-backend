@@ -5,6 +5,7 @@ jest.mock('../../utils/exportJobs', () => ({
 	markExportJobCompleted: jest.fn(),
 	markExportJobFailed: jest.fn(),
 	markExportJobProcessing: jest.fn(),
+	recordUsageForCompletedExportJob: jest.fn(),
 }));
 
 jest.mock('../../utils/db', () => ({
@@ -13,10 +14,12 @@ jest.mock('../../utils/db', () => ({
 
 jest.mock('../../utils/exportPDF', () => ({
 	generateProductPDFExport: jest.fn(),
+	generateWorkbookTabPDFExport: jest.fn(),
 }));
 
 jest.mock('../../utils/exportExcel', () => ({
 	generateProductExcelExport: jest.fn(),
+	generateWorkbookTabExcelExport: jest.fn(),
 }));
 
 jest.mock('../../utils/reports/exportReportsPDF', () => ({
@@ -29,6 +32,10 @@ jest.mock('../../utils/reports/exportReportsExcel', () => ({
 
 jest.mock('../../utils/reports/queryBuilder', () => ({
 	buildExportPipeline: jest.fn(),
+}));
+
+jest.mock('../../utils/exportFormatting', () => ({
+	getExportWorkspaceName: jest.fn().mockResolvedValue('Acme' as never),
 }));
 
 jest.mock('../../utils/s3-storage', () => ({
@@ -119,6 +126,7 @@ describe('processExportJob', () => {
 		});
 		expect(markExportJobCompleted).toHaveBeenCalledWith({
 			jobId,
+			workspaceId,
 			s3Key: expect.stringContaining(`/products/${workspaceId.toString()}/${jobId.toString()}/Product_ABC_123_v2.pdf`),
 			fileName: 'Product_ABC_123_v2.pdf',
 			contentType: 'application/pdf',
@@ -182,7 +190,7 @@ describe('processExportJob', () => {
 			conditions: [],
 			sort: { field: 'product_name', order: 'asc' },
 		}, workspaceId, 1000);
-		expect(generateReportsPDFExport).toHaveBeenCalledWith(products);
+		expect(generateReportsPDFExport).toHaveBeenCalledWith(products, expect.objectContaining({ workspaceName: 'Acme' }));
 		expect(uploadExportObjectByKey).toHaveBeenCalledWith({
 			key: expect.stringContaining(`/reports/${workspaceId.toString()}/${jobId.toString()}/Products_Report_`),
 			body: Buffer.from('report-pdf'),
@@ -190,9 +198,74 @@ describe('processExportJob', () => {
 		});
 		expect(markExportJobCompleted).toHaveBeenCalledWith({
 			jobId,
+			workspaceId,
 			s3Key: expect.stringContaining(`/reports/${workspaceId.toString()}/${jobId.toString()}/Products_Report_`),
 			fileName: expect.stringMatching(/^Products_Report_\d{4}-\d{2}-\d{2}\.pdf$/),
 			contentType: 'application/pdf',
 		});
+	});
+
+	it('bills an already completed job instead of reprocessing it', async () => {
+		const jobId = new ObjectId();
+		markExportJobProcessing.mockResolvedValue(null);
+
+		const result = await lambdaHandler({
+			Records: [{
+				messageId: 'msg-3',
+				body: JSON.stringify({
+					schemaVersion: 1,
+					jobId: jobId.toString(),
+					target: 'product',
+					targetId: new ObjectId().toString(),
+					workspaceId: new ObjectId().toString(),
+					requestedBySub: 'user-sub',
+					format: 'pdf',
+					queuedAt: '2026-03-08T10:00:00.000Z',
+				}),
+				attributes: { ApproximateReceiveCount: '2' },
+			}],
+		} as any);
+
+		expect(result).toEqual({ batchItemFailures: [] });
+		expect(exportJobs.recordUsageForCompletedExportJob).toHaveBeenCalledWith(jobId);
+		expect(generateProductPDFExport).not.toHaveBeenCalled();
+	});
+
+	it('exports a single specification tab with a suffixed file name', async () => {
+		const jobId = new ObjectId();
+		const workspaceId = new ObjectId();
+		const productId = new ObjectId();
+		const exportExcelUtils = jest.requireMock('../../utils/exportExcel') as any;
+
+		markExportJobProcessing.mockResolvedValue({ _id: jobId, target: 'product_specifications', targetId: productId, workspaceId });
+		getDb.mockResolvedValue({
+			collection: jest.fn().mockReturnValue({
+				findOne: jest.fn(async () => ({ _id: productId, workspace_id: workspaceId, product_plan_number: 'ABC123', version: 3 })),
+			}),
+		});
+		exportExcelUtils.generateWorkbookTabExcelExport.mockResolvedValue(Buffer.from('tab-xlsx'));
+
+		const result = await lambdaHandler({
+			Records: [{
+				messageId: 'msg-tab',
+				body: JSON.stringify({
+					schemaVersion: 1,
+					jobId: jobId.toString(),
+					target: 'product_specifications',
+					targetId: productId.toString(),
+					workspaceId: workspaceId.toString(),
+					requestedBySub: 'user-sub',
+					format: 'excel',
+					queuedAt: '2026-03-08T10:00:00.000Z',
+				}),
+				attributes: { ApproximateReceiveCount: '1' },
+			}],
+		} as any);
+
+		expect(result).toEqual({ batchItemFailures: [] });
+		expect(exportExcelUtils.generateWorkbookTabExcelExport).toHaveBeenCalledWith(expect.objectContaining({ _id: productId }), 'product_specifications');
+		expect(uploadExportObjectByKey).toHaveBeenCalledWith(expect.objectContaining({
+			key: expect.stringContaining('Product_ABC123_v3_Specifications.xlsx'),
+		}));
 	});
 });

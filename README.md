@@ -6,9 +6,9 @@ The main infrastructure entrypoint is `template.yaml`, and the application code 
 
 ## Current Release
 
-**0.11.0** adds product import from the Uprevit template and PostHog error tracking for backend errors, with paged analytics drill-downs and clearer onboarding logo errors.
+**0.12.0** adds workspace global search, Approver and Manager access with seat-class billing, workspace audit trail and data retention policies, saved report queries and organized report filters, the Export Jobs module, dashboard metrics, public contact and blog newsletter APIs, security hardening, and a Node.js 24 Lambda runtime upgrade.
 
-See [CHANGELOG.md](./CHANGELOG.md) for the full release notes. Use it with the `0.11.0` UI release.
+See [CHANGELOG.md](./CHANGELOG.md) for the full release notes. Use it with the `0.12.0` UI release.
 
 ## Environment Variables
 
@@ -77,7 +77,7 @@ To run the application locally:
    npm run dev:infra
    ```
 
-   Infrastructure sync builds outside `src/`, and SAM builds are configured to run nonparallel because all functions share that source directory. The script restores local dev dependencies when sync exits, including after a failed sync. Use `npm run dev:infra:watch` only when you intentionally need to watch template changes.
+   Infrastructure sync installs `src` dependencies first, then builds in source with `src/Makefile`, so it never copies or changes `src/node_modules`. Use `npm run dev:infra:watch` only when you intentionally need to watch template changes.
 
    Make sure your local AWS SAM CLI version is `>= 1.104.0` before running these commands.
 
@@ -105,7 +105,16 @@ Recommended release flow:
 5. Create the release tag
 6. Merge `main` back into `develop`
 
-Keep release versions aligned with `../uprevit-ui`, and merge and verify the backend before the UI. For this release, use `release/0.11.0` and create the `v0.11.0` tag after production verification. After `main` deploys, fast-forward `demo` to the same `main` commit so both environments run the same SHA.
+Keep release versions aligned with `../uprevit-ui`, and merge and verify the backend before the UI. For this release, use `release/0.12.0` and create the `v0.12.0` tag after production verification. After `main` deploys, fast-forward `demo` to the same `main` commit so both environments run the same SHA.
+
+### 0.12.0 release steps
+
+After the `0.12.0` backend deploys to an environment, rehearse each index or migration script against its database with `--dry-run` first, check the output, then run it without `--dry-run`:
+
+1. `MONGODB_URI=... DB_NAME=... npm --prefix src run ensure:core-indexes -- --dry-run`
+2. `MONGODB_URI=... DB_NAME=... npm --prefix src run ensure:search-indexes -- --dry-run`
+3. `MONGODB_URI=... DB_NAME=... npm --prefix src run migrate:retention-indexes -- --dry-run`
+4. `MONGODB_URI=... DB_NAME=... UPLOADS_BUCKET=... AWS_PROFILE=... npm --prefix src run migrate:legacy-product-images -- --dry-run`
 
 Existing databases need the product lifecycle migration (`src/scripts/migrateProductLifecycle.ts`) and Product Owner backfill (`src/scripts/backfillProductOwners.ts`). Rehearse both on dev with `--dry-run` first and verify their counts. The lifecycle migration maps legacy Submitted versions to Released or Obsolete and separates archiving from status; the owner backfill preserves existing owners and fills missing ones from the creator or an active workspace admin.
 
@@ -150,14 +159,14 @@ Build the application with the `sam build` command.
 uprevit-backend$ sam build
 ```
 
-The SAM CLI installs dependencies defined in `src/package.json`, compiles TypeScript with esbuild, creates a deployment package, and saves it in the `.aws-sam/build` folder.
+Install dependencies first with `npm run install:src`. SAM runs `src/Makefile`, which bundles each function with esbuild from `src/node_modules`, and saves the packages in the `.aws-sam/build` folder. When adding a function to `template.yaml`, set `BuildMethod: makefile` in its `Metadata` and add its entry point to `src/Makefile`.
 
 Test a single function by invoking it directly with a test event. An event is a JSON document that represents the input that the function receives from the event source. Test events are included in the `events` folder in this project.
 
 Run functions locally and invoke them with the `sam local invoke` command.
 
 ```bash
-uprevit-backend$ sam local invoke HelloWorldFunction --event events/event.json
+uprevit-backend$ sam local invoke HealthFunction
 ```
 
 The SAM CLI can also emulate the application's API. Use `sam local start-api` to run the API locally on port 3000.
@@ -171,10 +180,10 @@ The SAM CLI reads the application template to determine the API's routes and the
 
 ```yaml
       Events:
-        HelloWorld:
+        GetHealth:
           Type: Api
           Properties:
-            Path: /hello
+            Path: /health
             Method: get
 ```
 
@@ -189,7 +198,7 @@ To simplify troubleshooting, SAM CLI has a command called `sam logs`. `sam logs`
 `NOTE`: This command works for all AWS Lambda functions; not just the ones you deploy using SAM.
 
 ```bash
-uprevit-backend$ sam logs -n HelloWorldFunction --stack-name uprevit-backend --tail
+uprevit-backend$ sam logs -n HealthFunction --stack-name uprevit-backend --tail
 ```
 
 You can find more information and examples about filtering Lambda function logs in the [SAM CLI Documentation](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/serverless-sam-cli-logging.html).

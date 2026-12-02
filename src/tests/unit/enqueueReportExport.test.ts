@@ -23,6 +23,7 @@ jest.mock('../../utils/db', () => ({
 
 jest.mock('../../utils/billing/enforcement', () => ({
 	assertUsageActionAllowed: jest.fn(async () => ({ allowed: true })),
+	assertWorkspaceAccessAllowed: jest.fn(async () => ({ allowed: true })),
 }));
 
 const authUtils = jest.requireMock('../../utils/authUtils') as any;
@@ -58,6 +59,8 @@ describe('enqueueReportExport', () => {
 		getAuthenticatedUserContext.mockResolvedValue({
 			userId,
 			workspaceId,
+			userType: 'user',
+			isManager: false,
 		});
 
 		createQueuedExportJob.mockResolvedValue({

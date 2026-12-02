@@ -43,12 +43,18 @@ const resolveActorEmail = (
 	return undefined;
 };
 
+export const PLATFORM_AUDIT_LOG_RETENTION_SECONDS = 365 * 24 * 60 * 60;
+
 export const ensurePlatformAuditLogIndexes = async (db: Db): Promise<void> => {
 	if (hasEnsuredPlatformAuditLogIndexes) return;
 
 	const collection = db.collection(PLATFORM_AUDIT_LOGS_COLLECTION);
 	await Promise.all([
-		collection.createIndex({ occurredAt: -1 }),
+		collection
+			.createIndex({ occurredAt: -1 }, { expireAfterSeconds: PLATFORM_AUDIT_LOG_RETENTION_SECONDS })
+			.catch((error) => {
+				if (error?.code !== 85) throw error;
+			}),
 		collection.createIndex({ 'actor.cognitoSub': 1, occurredAt: -1 }),
 		collection.createIndex({ 'target.workspaceId': 1, occurredAt: -1 }),
 		collection.createIndex({ action: 1, occurredAt: -1 }),

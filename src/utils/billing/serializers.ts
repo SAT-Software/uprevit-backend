@@ -82,6 +82,7 @@ export const serializeWorkspaceFreezes = (workspace: Workspace) => ({
 			updatedAt: workspace.workspaceAccessFreeze.updatedAt.toISOString(),
 		}
 		: { enabled: false, updatedAt: null },
+	endedAt: workspace.endedAt ? workspace.endedAt.toISOString() : null,
 });
 
 export const buildBillingSummary = async ({
@@ -100,6 +101,7 @@ export const buildBillingSummary = async ({
 	const usageLimits = limitsToUsageLimits(limits);
 	const limitStatus = buildLimitStatus({
 		activeSeats: usage.activeSeats,
+		activeApproverSeats: usage.seatClasses.approver,
 		exports: usage.exports,
 		uploadGb,
 		usageLimits,
@@ -114,6 +116,7 @@ export const buildBillingSummary = async ({
 		},
 		usage: {
 			activeSeats: usage.activeSeats,
+			seatClasses: usage.seatClasses,
 			exports: usage.exports,
 			uploadBytes: usage.uploadBytes,
 			uploadGb,

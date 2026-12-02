@@ -14,6 +14,7 @@ export const DEFAULT_LIMITS: WorkspaceLimits = {
 	enabled: false,
 	enforcementMode: 'overage',
 	seats: 1,
+	approverSeats: 0,
 	exports: 100,
 	uploadGb: 10,
 	ssoAllowed: false,
@@ -21,6 +22,7 @@ export const DEFAULT_LIMITS: WorkspaceLimits = {
 
 export const limitsToUsageLimits = (limits: WorkspaceLimits): UsageLimits => ({
 	seats: limits.seats,
+	approverSeats: limits.approverSeats,
 	exports: limits.exports,
 	uploadGb: limits.uploadGb,
 	ssoAllowed: limits.ssoAllowed,
@@ -45,6 +47,7 @@ export const ensureBillingAccountIndexes = async (): Promise<void> => {
 		collection.createIndex({ status: 1 }),
 		collection.createIndex({ 'limits.enabled': 1 }),
 		collection.createIndex({ pastDue: 1 }),
+		collection.createIndex({ pastDueCheckAt: 1 }, { sparse: true }),
 	]);
 
 	hasEnsuredBillingIndexes = true;
