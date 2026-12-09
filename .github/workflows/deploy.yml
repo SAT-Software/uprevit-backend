@@ -232,3 +232,17 @@ jobs:
             --no-fail-on-empty-changeset \
             --parameter-overrides \
             "${parameter_overrides[@]}"
+
+      - name: Sync Cognito Managed Login Branding
+        run: |
+          node scripts/sync-cognito-branding.mjs \
+            --user-pool-id "$USER_POOL_ID" \
+            --client-id "$CLIENT_ID" \
+            --region "${{ env.AWS_REGION }}"
+
+      - name: Sync Cognito Custom Message Emails
+        run: |
+          node scripts/sync-cognito-custom-message.mjs \
+            --user-pool-id "$USER_POOL_ID" \
+            --app-base-url "$APP_BASE_URL" \
+            --region "${{ env.AWS_REGION }}"

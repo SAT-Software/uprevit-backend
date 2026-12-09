@@ -1,0 +1,450 @@
+{
+  "components": {
+    "pageBackground": {
+      "image": {
+        "enabled": false
+      },
+      "lightMode": {
+        "color": "fdfdfdff"
+      },
+      "darkMode": {
+        "color": "090909ff"
+      }
+    },
+    "pageHeader": {
+      "backgroundImage": {
+        "enabled": false
+      },
+      "logo": {
+        "location": "START",
+        "enabled": false
+      },
+      "lightMode": {
+        "borderColor": "1717170f",
+        "background": {
+          "color": "fdfdfdff"
+        }
+      },
+      "darkMode": {
+        "borderColor": "ffffff0d",
+        "background": {
+          "color": "090909ff"
+        }
+      }
+    },
+    "pageFooter": {
+      "backgroundImage": {
+        "enabled": false
+      },
+      "logo": {
+        "location": "START",
+        "enabled": false
+      },
+      "lightMode": {
+        "borderColor": "1717170f",
+        "background": {
+          "color": "fdfdfdff"
+        }
+      },
+      "darkMode": {
+        "borderColor": "ffffff0d",
+        "background": {
+          "color": "090909ff"
+        }
+      }
+    },
+    "form": {
+      "borderRadius": 12.0,
+      "backgroundImage": {
+        "enabled": false
+      },
+      "logo": {
+        "location": "CENTER",
+        "position": "TOP",
+        "enabled": true,
+        "formInclusion": "OUT"
+      },
+      "lightMode": {
+        "backgroundColor": "ffffffff",
+        "borderColor": "1717171a"
+      },
+      "darkMode": {
+        "backgroundColor": "0e0e0eff",
+        "borderColor": "ffffff14"
+      }
+    },
+    "pageText": {
+      "lightMode": {
+        "headingColor": "171717ff",
+        "bodyColor": "171717b3",
+        "descriptionColor": "17171799"
+      },
+      "darkMode": {
+        "headingColor": "edededff",
+        "bodyColor": "edededb3",
+        "descriptionColor": "a1a1a1ff"
+      }
+    },
+    "primaryButton": {
+      "lightMode": {
+        "defaults": {
+          "backgroundColor": "7f22feff",
+          "textColor": "ffffffff"
+        },
+        "hover": {
+          "backgroundColor": "8a33ffff",
+          "textColor": "ffffffff"
+        },
+        "active": {
+          "backgroundColor": "6a12dcff",
+          "textColor": "ffffffff"
+        },
+        "disabled": {
+          "backgroundColor": "f6f6f6ff",
+          "borderColor": "17171714"
+        }
+      },
+      "darkMode": {
+        "defaults": {
+          "backgroundColor": "8f40ffff",
+          "textColor": "fefefeff"
+        },
+        "hover": {
+          "backgroundColor": "7f22feff",
+          "textColor": "fefefeff"
+        },
+        "active": {
+          "backgroundColor": "6b13ddff",
+          "textColor": "fefefeff"
+        },
+        "disabled": {
+          "backgroundColor": "1a1a1aff",
+          "borderColor": "ffffff14"
+        }
+      }
+    },
+    "secondaryButton": {
+      "lightMode": {
+        "defaults": {
+          "backgroundColor": "ffffffff",
+          "borderColor": "1717171a",
+          "textColor": "171717ff"
+        },
+        "hover": {
+          "backgroundColor": "f7f7f7ff",
+          "borderColor": "1717171f",
+          "textColor": "171717ff"
+        },
+        "active": {
+          "backgroundColor": "f6f6f6ff",
+          "borderColor": "17171724",
+          "textColor": "171717ff"
+        }
+      },
+      "darkMode": {
+        "defaults": {
+          "backgroundColor": "141414ff",
+          "borderColor": "ffffff14",
+          "textColor": "edededff"
+        },
+        "hover": {
+          "backgroundColor": "1a1a1aff",
+          "borderColor": "ffffff1f",
+          "textColor": "edededff"
+        },
+        "active": {
+          "backgroundColor": "222222ff",
+          "borderColor": "ffffff29",
+          "textColor": "edededff"
+        }
+      }
+    },
+    "idpButton": {
+      "standard": {
+        "lightMode": {
+          "defaults": {
+            "backgroundColor": "ffffffff",
+            "borderColor": "1717171a",
+            "textColor": "171717ff"
+          },
+          "hover": {
+            "backgroundColor": "f7f7f7ff",
+            "borderColor": "1717171f",
+            "textColor": "171717ff"
+          },
+          "active": {
+            "backgroundColor": "f6f6f6ff",
+            "borderColor": "17171724",
+            "textColor": "171717ff"
+          }
+        },
+        "darkMode": {
+          "defaults": {
+            "backgroundColor": "141414ff",
+            "borderColor": "ffffff14",
+            "textColor": "edededff"
+          },
+          "hover": {
+            "backgroundColor": "1a1a1aff",
+            "borderColor": "ffffff1f",
+            "textColor": "edededff"
+          },
+          "active": {
+            "backgroundColor": "222222ff",
+            "borderColor": "ffffff29",
+            "textColor": "edededff"
+          }
+        }
+      },
+      "custom": {}
+    },
+    "alert": {
+      "borderRadius": 10.0,
+      "lightMode": {
+        "error": {
+          "backgroundColor": "fef2f2ff",
+          "borderColor": "e7000bff"
+        }
+      },
+      "darkMode": {
+        "error": {
+          "backgroundColor": "241212ff",
+          "borderColor": "f87171ff"
+        }
+      }
+    },
+    "favicon": {
+      "enabledTypes": [
+        "ICO",
+        "SVG"
+      ]
+    },
+    "phoneNumberSelector": {
+      "displayType": "TEXT"
+    }
+  },
+  "componentClasses": {
+    "buttons": {
+      "borderRadius": 8.0
+    },
+    "input": {
+      "borderRadius": 8.0,
+      "lightMode": {
+        "defaults": {
+          "backgroundColor": "ffffffff",
+          "borderColor": "17171724"
+        },
+        "placeholderColor": "17171799"
+      },
+      "darkMode": {
+        "defaults": {
+          "backgroundColor": "141414ff",
+          "borderColor": "ffffff1f"
+        },
+        "placeholderColor": "919191ff"
+      }
+    },
+    "inputLabel": {
+      "lightMode": {
+        "textColor": "171717ff"
+      },
+      "darkMode": {
+        "textColor": "edededff"
+      }
+    },
+    "inputDescription": {
+      "lightMode": {
+        "textColor": "17171799"
+      },
+      "darkMode": {
+        "textColor": "a1a1a1ff"
+      }
+    },
+    "focusState": {
+      "lightMode": {
+        "borderColor": "1717178c"
+      },
+      "darkMode": {
+        "borderColor": "ffffff80"
+      }
+    },
+    "link": {
+      "lightMode": {
+        "defaults": {
+          "textColor": "7f22feff"
+        },
+        "hover": {
+          "textColor": "6a12dcff"
+        }
+      },
+      "darkMode": {
+        "defaults": {
+          "textColor": "c49effff"
+        },
+        "hover": {
+          "textColor": "a56bffff"
+        }
+      }
+    },
+    "optionControls": {
+      "lightMode": {
+        "defaults": {
+          "backgroundColor": "ffffffff",
+          "borderColor": "17171733"
+        },
+        "selected": {
+          "backgroundColor": "7f22feff",
+          "foregroundColor": "ffffffff"
+        }
+      },
+      "darkMode": {
+        "defaults": {
+          "backgroundColor": "141414ff",
+          "borderColor": "ffffff29"
+        },
+        "selected": {
+          "backgroundColor": "8f40ffff",
+          "foregroundColor": "fefefeff"
+        }
+      }
+    },
+    "dropDown": {
+      "borderRadius": 8.0,
+      "lightMode": {
+        "defaults": {
+          "itemBackgroundColor": "ffffffff"
+        },
+        "hover": {
+          "itemBackgroundColor": "f7f7f7ff",
+          "itemBorderColor": "1717171a",
+          "itemTextColor": "171717ff"
+        },
+        "match": {
+          "itemBackgroundColor": "f7f2ffff",
+          "itemTextColor": "7f22feff"
+        }
+      },
+      "darkMode": {
+        "defaults": {
+          "itemBackgroundColor": "1a1a1aff"
+        },
+        "hover": {
+          "itemBackgroundColor": "222222ff",
+          "itemBorderColor": "ffffff1f",
+          "itemTextColor": "edededff"
+        },
+        "match": {
+          "itemBackgroundColor": "281a3dff",
+          "itemTextColor": "c49effff"
+        }
+      }
+    },
+    "statusIndicator": {
+      "lightMode": {
+        "success": {
+          "backgroundColor": "ecfdf5ff",
+          "borderColor": "059669ff",
+          "indicatorColor": "059669ff"
+        },
+        "pending": {
+          "indicatorColor": "6b6b6bff"
+        },
+        "warning": {
+          "backgroundColor": "fffbebff",
+          "borderColor": "d97706ff",
+          "indicatorColor": "d97706ff"
+        },
+        "error": {
+          "backgroundColor": "fef2f2ff",
+          "borderColor": "e7000bff",
+          "indicatorColor": "e7000bff"
+        }
+      },
+      "darkMode": {
+        "success": {
+          "backgroundColor": "0d221aff",
+          "borderColor": "34d399ff",
+          "indicatorColor": "34d399ff"
+        },
+        "pending": {
+          "indicatorColor": "8c8c8cff"
+        },
+        "warning": {
+          "backgroundColor": "251e0dff",
+          "borderColor": "fbbf24ff",
+          "indicatorColor": "fbbf24ff"
+        },
+        "error": {
+          "backgroundColor": "241212ff",
+          "borderColor": "f87171ff",
+          "indicatorColor": "f87171ff"
+        }
+      }
+    },
+    "divider": {
+      "lightMode": {
+        "borderColor": "1717170f"
+      },
+      "darkMode": {
+        "borderColor": "ffffff0d"
+      }
+    },
+    "idpButtons": {
+      "icons": {
+        "enabled": true
+      }
+    }
+  },
+  "categories": {
+    "form": {
+      "sessionTimerDisplay": "NONE",
+      "instructions": {
+        "enabled": false
+      },
+      "languageSelector": {
+        "enabled": false
+      },
+      "displayGraphics": false,
+      "location": {
+        "horizontal": "CENTER",
+        "vertical": "CENTER"
+      }
+    },
+    "auth": {
+      "federation": {
+        "interfaceStyle": "BUTTON_LIST",
+        "order": []
+      },
+      "authMethodOrder": [
+        [
+          {
+            "display": "BUTTON",
+            "type": "FEDERATED"
+          },
+          {
+            "display": "INPUT",
+            "type": "USERNAME_PASSWORD"
+          }
+        ]
+      ]
+    },
+    "global": {
+      "colorSchemeMode": "DYNAMIC",
+      "pageHeader": {
+        "enabled": false
+      },
+      "pageFooter": {
+        "enabled": false
+      },
+      "spacingDensity": "REGULAR"
+    },
+    "signUp": {
+      "acceptanceElements": [
+        {
+          "enforcement": "NONE",
+          "textKey": "en"
+        }
+      ]
+    }
+  }
+}
