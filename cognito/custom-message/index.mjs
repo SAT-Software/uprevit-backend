@@ -47,17 +47,42 @@ const EMAIL_STYLES = `
 	[data-ogsc] .hairline { border-color: #222222 !important; }
 `;
 
+function escapeHtml(value) {
+	return String(value)
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;')
+		.replace(/"/g, '&quot;')
+		.replace(/'/g, '&#39;');
+}
+
+function sanitizeHttpUrl(value, fallback) {
+	try {
+		const parsed = new URL(value);
+		if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+			return parsed.href.replace(/\/+$/, '');
+		}
+	} catch {
+		// fall back to default
+	}
+	return fallback;
+}
+
 function resolveAppBaseUrl(userPoolId) {
 	const fromEnv = process.env.APP_BASE_URL?.trim();
 	const raw = fromEnv || POOL_APP_URLS[userPoolId] || 'https://app.uprevit.com';
-	return raw.replace(/\/+$/, '');
+	return sanitizeHttpUrl(raw, 'https://app.uprevit.com');
 }
 
 function renderShell({ title, badge, preheader, hiddenPlaceholder = '', bodyHtml, securityNote }) {
-	const assetBase = (process.env.EMAIL_ASSET_BASE_URL?.trim() || DEFAULT_ASSET_BASE_URL).replace(/\/+$/, '');
-	const logoLightUrl = `${assetBase}/email/uprevit-logo-light.png`;
-	const logoDarkUrl = `${assetBase}/email/uprevit-logo-dark.png`;
+	const assetBase = sanitizeHttpUrl(process.env.EMAIL_ASSET_BASE_URL?.trim() || DEFAULT_ASSET_BASE_URL, DEFAULT_ASSET_BASE_URL);
+	const logoLightUrl = escapeHtml(`${assetBase}/email/uprevit-logo-light.png`);
+	const logoDarkUrl = escapeHtml(`${assetBase}/email/uprevit-logo-dark.png`);
 	const year = new Date().getUTCFullYear();
+	const safeTitle = escapeHtml(title);
+	const safeBadge = escapeHtml(badge);
+	const safePreheader = escapeHtml(preheader);
+	const safeHidden = hiddenPlaceholder ? escapeHtml(hiddenPlaceholder) : '';
 
 	return `<!doctype html>
 <html lang="en">
@@ -67,12 +92,12 @@ function renderShell({ title, badge, preheader, hiddenPlaceholder = '', bodyHtml
 	<meta name="x-apple-disable-message-reformatting" />
 	<meta name="color-scheme" content="light dark" />
 	<meta name="supported-color-schemes" content="light dark" />
-	<title>${title}</title>
+	<title>${safeTitle}</title>
 	<style>${EMAIL_STYLES}</style>
 </head>
 <body class="email-bg" style="margin:0;padding:0;background-color:#f6f6f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#171717;-webkit-font-smoothing:antialiased;">
-	<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">${preheader}&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;</div>
-	${hiddenPlaceholder ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">${hiddenPlaceholder}</div>` : ''}
+	<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">${safePreheader}&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;</div>
+	${safeHidden ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">${safeHidden}</div>` : ''}
 	<table role="presentation" class="email-bg" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f6f6f6;">
 		<tr>
 			<td class="outer-pad" align="center" style="padding:36px 16px;">
@@ -86,7 +111,7 @@ function renderShell({ title, badge, preheader, hiddenPlaceholder = '', bodyHtml
 										<img class="logo-dark" src="${logoDarkUrl}" alt="Uprevit" width="108" height="28" style="display:none;max-height:0;overflow:hidden;border:0;outline:none;text-decoration:none;height:28px;width:auto;" />
 									</td>
 									<td align="right" valign="middle">
-										<span class="text-muted" style="font-size:12px;font-weight:500;line-height:16px;color:#737373;">${badge}</span>
+										<span class="text-muted" style="font-size:12px;font-weight:500;line-height:16px;color:#737373;">${safeBadge}</span>
 									</td>
 								</tr>
 							</table>
@@ -118,17 +143,19 @@ function renderShell({ title, badge, preheader, hiddenPlaceholder = '', bodyHtml
 </html>`;
 }
 
-function renderCodeBlock(label, code, expiryText) {
+function renderCodeBlock(label, code, expiryHtml) {
+	const safeLabel = escapeHtml(label);
+	const safeCode = escapeHtml(code);
 	return `
 		<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 12px;">
 			<tr>
 				<td class="surface-box" align="center" style="background-color:#fafafa;border:1px solid #e5e5e5;border-radius:10px;padding:22px 20px;">
-					<p class="text-muted" style="margin:0 0 8px;font-size:11px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:#737373;">${label}</p>
-					<p class="otp-code" style="margin:0;font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace;font-size:34px;font-weight:700;letter-spacing:0.18em;line-height:1.1;color:#7f22fe;">${code}</p>
+					<p class="text-muted" style="margin:0 0 8px;font-size:11px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:#737373;">${safeLabel}</p>
+					<p class="otp-code" style="margin:0;font-family:ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace;font-size:34px;font-weight:700;letter-spacing:0.18em;line-height:1.1;color:#7f22fe;">${safeCode}</p>
 				</td>
 			</tr>
 		</table>
-		<p class="text-muted" style="margin:0;font-size:12px;line-height:18px;color:#737373;text-align:center;">This code expires in <strong class="text-ink" style="color:#171717;font-weight:600;">${expiryText}</strong>.</p>
+		<p class="text-muted" style="margin:0;font-size:12px;line-height:18px;color:#737373;text-align:center;">${expiryHtml}</p>
 	`;
 }
 
@@ -140,13 +167,14 @@ function signInOtpTemplate(code) {
 		bodyHtml: `
 			<h1 class="email-h1 text-ink" style="margin:0 0 10px;font-size:22px;font-weight:600;letter-spacing:-0.025em;line-height:28px;color:#171717;">Your sign-in code</h1>
 			<p class="text-body" style="margin:0;font-size:14px;line-height:22px;color:#525252;">Enter the one-time code below to finish signing in to your Uprevit workspace. Do not share this code with anyone.</p>
-			${renderCodeBlock('One-Time Code', code, '15 minutes')}
+			${renderCodeBlock('One-Time Code', code, 'This code is single-use and expires shortly.')}
 		`,
 		securityNote: 'Didn&#x27;t request this code? You can safely ignore this email &#8212; your account remains secure.',
 	});
 }
 
 function signUpVerifyTemplate(code, appBaseUrl) {
+	const safeAppUrl = escapeHtml(appBaseUrl);
 	return renderShell({
 		title: 'Verify your Uprevit account',
 		badge: 'Email Verification',
@@ -154,11 +182,11 @@ function signUpVerifyTemplate(code, appBaseUrl) {
 		bodyHtml: `
 			<h1 class="email-h1 text-ink" style="margin:0 0 10px;font-size:22px;font-weight:600;letter-spacing:-0.025em;line-height:28px;color:#171717;">Verify your email address</h1>
 			<p class="text-body" style="margin:0;font-size:14px;line-height:22px;color:#525252;">Enter the verification code below to confirm your email and activate your Uprevit account.</p>
-			${renderCodeBlock('Verification Code', code, '24 hours')}
+			${renderCodeBlock('Verification Code', code, 'This code expires in <strong class="text-ink" style="color:#171717;font-weight:600;">24 hours</strong>.')}
 			<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:22px auto 0;">
 				<tr>
 					<td>
-						<a href="${appBaseUrl}" target="_blank" class="btn-secondary cta-link" style="display:inline-block;background-color:#ffffff;border:1px solid #e5e5e5;border-radius:8px;padding:10px 18px;font-size:13px;font-weight:500;line-height:18px;color:#171717;text-decoration:none;">Open Uprevit &rarr;</a>
+						<a href="${safeAppUrl}" target="_blank" class="btn-secondary cta-link" style="display:inline-block;background-color:#ffffff;border:1px solid #e5e5e5;border-radius:8px;padding:10px 18px;font-size:13px;font-weight:500;line-height:18px;color:#171717;text-decoration:none;">Open Uprevit &rarr;</a>
 					</td>
 				</tr>
 			</table>
@@ -167,7 +195,22 @@ function signUpVerifyTemplate(code, appBaseUrl) {
 	});
 }
 
+function verifyEmailChangeTemplate(code) {
+	return renderShell({
+		title: 'Verify your Uprevit email',
+		badge: 'Email Verification',
+		preheader: `Your Uprevit verification code: ${code}`,
+		bodyHtml: `
+			<h1 class="email-h1 text-ink" style="margin:0 0 10px;font-size:22px;font-weight:600;letter-spacing:-0.025em;line-height:28px;color:#171717;">Verify your email address</h1>
+			<p class="text-body" style="margin:0;font-size:14px;line-height:22px;color:#525252;">Enter the verification code below to confirm this email address on your Uprevit account.</p>
+			${renderCodeBlock('Verification Code', code, 'This code expires in <strong class="text-ink" style="color:#171717;font-weight:600;">24 hours</strong>.')}
+		`,
+		securityNote: 'Didn&#x27;t request this verification? You can safely ignore this email.',
+	});
+}
+
 function forgotPasswordTemplate(code, appBaseUrl) {
+	const safeAppUrl = escapeHtml(appBaseUrl);
 	return renderShell({
 		title: 'Reset your Uprevit password',
 		badge: 'Password Reset',
@@ -175,11 +218,11 @@ function forgotPasswordTemplate(code, appBaseUrl) {
 		bodyHtml: `
 			<h1 class="email-h1 text-ink" style="margin:0 0 10px;font-size:22px;font-weight:600;letter-spacing:-0.025em;line-height:28px;color:#171717;">Reset your password</h1>
 			<p class="text-body" style="margin:0;font-size:14px;line-height:22px;color:#525252;">We received a request to reset your Uprevit password. Enter the code below on the reset screen to choose a new password.</p>
-			${renderCodeBlock('Reset Code', code, '1 hour')}
+			${renderCodeBlock('Reset Code', code, 'This code expires in <strong class="text-ink" style="color:#171717;font-weight:600;">1 hour</strong>.')}
 			<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:22px auto 0;">
 				<tr>
 					<td>
-						<a href="${appBaseUrl}" target="_blank" class="btn-secondary cta-link" style="display:inline-block;background-color:#ffffff;border:1px solid #e5e5e5;border-radius:8px;padding:10px 18px;font-size:13px;font-weight:500;line-height:18px;color:#171717;text-decoration:none;">Open Uprevit &rarr;</a>
+						<a href="${safeAppUrl}" target="_blank" class="btn-secondary cta-link" style="display:inline-block;background-color:#ffffff;border:1px solid #e5e5e5;border-radius:8px;padding:10px 18px;font-size:13px;font-weight:500;line-height:18px;color:#171717;text-decoration:none;">Open Uprevit &rarr;</a>
 					</td>
 				</tr>
 			</table>
@@ -189,6 +232,8 @@ function forgotPasswordTemplate(code, appBaseUrl) {
 }
 
 function invitationTemplate(username, code, appBaseUrl) {
+	const safeUsername = escapeHtml(username);
+	const safeAppUrl = escapeHtml(appBaseUrl);
 	return renderShell({
 		title: "You've been invited to Uprevit",
 		badge: 'Workspace Invite',
@@ -201,19 +246,19 @@ function invitationTemplate(username, code, appBaseUrl) {
 				<tr>
 					<td class="surface-box" style="background-color:#fafafa;border:1px solid #e5e5e5;border-radius:10px;padding:16px 18px;">
 						<p class="text-muted" style="margin:0 0 4px;font-size:11px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:#737373;">Sign-in email</p>
-						<p class="text-ink" style="margin:0;font-size:15px;font-weight:500;line-height:22px;color:#171717;word-break:break-all;">${username}</p>
+						<p class="text-ink" style="margin:0;font-size:15px;font-weight:500;line-height:22px;color:#171717;word-break:break-all;">${safeUsername}</p>
 					</td>
 				</tr>
 			</table>
 			<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 18px;">
 				<tr>
 					<td>
-						<a href="${appBaseUrl}" target="_blank" class="btn-primary cta-link" style="display:inline-block;background-color:#7f22fe;border-radius:8px;padding:11px 22px;font-size:14px;font-weight:500;line-height:20px;color:#ffffff;text-decoration:none;">Open Uprevit</a>
+						<a href="${safeAppUrl}" target="_blank" class="btn-primary cta-link" style="display:inline-block;background-color:#7f22fe;border-radius:8px;padding:11px 22px;font-size:14px;font-weight:500;line-height:20px;color:#ffffff;text-decoration:none;">Open Uprevit</a>
 					</td>
 				</tr>
 			</table>
 			<p class="text-muted" style="margin:0 0 12px;font-size:12px;line-height:18px;color:#737373;">Sign in with your email &#8212; we&#x27;ll send a one-time code to verify it&#x27;s you.</p>
-			<p class="text-muted" style="margin:0;font-size:12px;line-height:18px;color:#737373;word-break:break-all;">Or copy this link: <a href="${appBaseUrl}" target="_blank" class="brand-link" style="color:#7f22fe;text-decoration:none;">${appBaseUrl}</a></p>
+			<p class="text-muted" style="margin:0;font-size:12px;line-height:18px;color:#737373;word-break:break-all;">Or copy this link: <a href="${safeAppUrl}" target="_blank" class="brand-link" style="color:#7f22fe;text-decoration:none;">${safeAppUrl}</a></p>
 		`,
 		securityNote: 'If you weren&#x27;t expecting this invitation, you can ignore this email or contact your organization&#x27;s admin.',
 	});
@@ -237,7 +282,14 @@ export const handler = async (event) => {
 			event.response.emailMessage = signUpVerifyTemplate(code, appBaseUrl);
 			break;
 
+		case 'CustomMessage_UpdateUserAttribute':
+		case 'CustomMessage_VerifyUserAttribute':
+			event.response.emailSubject = 'Verify your Uprevit email';
+			event.response.emailMessage = verifyEmailChangeTemplate(code);
+			break;
+
 		case 'CustomMessage_ForgotPassword':
+		case 'CustomMessage_AdminResetUserPassword':
 			event.response.emailSubject = 'Reset your Uprevit password';
 			event.response.emailMessage = forgotPasswordTemplate(code, appBaseUrl);
 			break;

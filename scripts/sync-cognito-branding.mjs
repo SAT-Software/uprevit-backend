@@ -153,7 +153,8 @@ function getExistingBranding(target) {
 }
 
 function applyBranding(target, existing, desired) {
-	const tmpFile = path.join(os.tmpdir(), `cognito-branding-${process.pid}-${Date.now()}.json`);
+	const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cognito-branding-'));
+	const tmpFile = path.join(tmpDir, 'payload.json');
 	try {
 		const payload = existing
 			? {
@@ -170,13 +171,13 @@ function applyBranding(target, existing, desired) {
 					Settings: desired.settings,
 					Assets: desired.assets,
 				};
-		fs.writeFileSync(tmpFile, JSON.stringify(payload));
+		fs.writeFileSync(tmpFile, JSON.stringify(payload), { mode: 0o600 });
 		const op = existing ? 'update-managed-login-branding' : 'create-managed-login-branding';
 		const raw = runAws(['cognito-idp', op, '--cli-input-json', `file://${tmpFile}`], target.region);
 		const updated = JSON.parse(raw).ManagedLoginBranding;
 		return { op, brandingId: updated.ManagedLoginBrandingId };
 	} finally {
-		fs.rmSync(tmpFile, { force: true });
+		fs.rmSync(tmpDir, { recursive: true, force: true });
 	}
 }
 

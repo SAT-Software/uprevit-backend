@@ -50,43 +50,58 @@ function runAws(awsArgs, region) {
 	});
 }
 
+function parseLambdaTarget(value) {
+	const arnMatch = value.match(/^arn:aws[^:]*:lambda:[^:]+:[^:]+:function:([^:]+)(?::([^:]+))?$/);
+	if (arnMatch) {
+		return { functionName: arnMatch[1], qualifier: arnMatch[2] || null };
+	}
+	const colonIndex = value.indexOf(':');
+	if (colonIndex !== -1) {
+		return { functionName: value.slice(0, colonIndex), qualifier: value.slice(colonIndex + 1) || null };
+	}
+	return { functionName: value, qualifier: null };
+}
+
 function resolveFunctionFromPool(userPoolId, region) {
 	const pool = JSON.parse(runAws(['cognito-idp', 'describe-user-pool', '--user-pool-id', userPoolId], region)).UserPool;
 	const arn = pool?.LambdaConfig?.CustomMessage;
 	if (!arn) {
 		throw new Error(`No CustomMessage Lambda trigger configured on user pool ${userPoolId}`);
 	}
-	const parts = arn.split(':');
-	return parts[parts.length - 1];
+	return parseLambdaTarget(arn);
 }
 
 function resolveTargets(args) {
 	if (args.functionName) {
+		const { functionName, qualifier } = parseLambdaTarget(args.functionName);
 		return [
 			{
-				name: args.functionName,
-				functionName: args.functionName,
+				name: qualifier ? `${functionName}:${qualifier}` : functionName,
+				functionName,
+				qualifier,
 				appBaseUrl: args.appBaseUrl || '',
 				region: args.region,
 			},
 		];
 	}
 	if (args.userPoolId) {
-		const functionName = resolveFunctionFromPool(args.userPoolId, args.region);
+		const { functionName, qualifier } = resolveFunctionFromPool(args.userPoolId, args.region);
+		const label = qualifier ? `${functionName}:${qualifier}` : functionName;
 		return [
 			{
-				name: `${args.userPoolId} (${functionName})`,
+				name: `${args.userPoolId} (${label})`,
 				functionName,
+				qualifier,
 				appBaseUrl: args.appBaseUrl || '',
 				region: args.region,
 			},
 		];
 	}
 	if (args.env === 'all') {
-		return Object.entries(ENV_TARGETS).map(([name, cfg]) => ({ name, ...cfg }));
+		return Object.entries(ENV_TARGETS).map(([name, cfg]) => ({ name, qualifier: null, ...cfg }));
 	}
 	if (args.env && ENV_TARGETS[args.env]) {
-		return [{ name: args.env, ...ENV_TARGETS[args.env] }];
+		return [{ name: args.env, qualifier: null, ...ENV_TARGETS[args.env] }];
 	}
 	throw new Error('Specify --env dev|stage|prod|all, --user-pool-id <id>, or --function-name <name>');
 }
@@ -110,7 +125,7 @@ function buildDeterministicZip() {
 			sourceFile,
 			zipFile,
 		],
-		{ stdio: 'ignore' },
+		{ stdio: ['ignore', 'ignore', 'inherit'] },
 	);
 	const sha256 = crypto.createHash('sha256').update(fs.readFileSync(zipFile)).digest('base64');
 	return { tmpDir, zipFile, sha256 };
@@ -129,30 +144,46 @@ function main() {
 
 	try {
 		for (const target of targets) {
-			const cfg = JSON.parse(runAws(['lambda', 'get-function-configuration', '--function-name', target.functionName], target.region));
-			const currentEnv = cfg.Environment?.Variables || {};
-			const codeNeedsUpdate = cfg.CodeSha256 !== sha256;
-			const envNeedsUpdate = Boolean(target.appBaseUrl) && currentEnv.APP_BASE_URL !== target.appBaseUrl;
+			const qualifier = target.qualifier && target.qualifier !== '$LATEST' ? target.qualifier : null;
+			if (qualifier && /^\d+$/.test(qualifier)) {
+				throw new Error(
+					`[${target.name}] Trigger points to immutable Lambda version ${target.functionName}:${qualifier}; update the trigger to $LATEST or an alias.`,
+				);
+			}
 
-			if (!codeNeedsUpdate && !envNeedsUpdate) {
-				console.log(`[${target.name}] In sync (${target.functionName})`);
+			const activeCfgArgs = ['lambda', 'get-function-configuration', '--function-name', target.functionName];
+			if (qualifier) activeCfgArgs.push('--qualifier', qualifier);
+			const activeCfg = JSON.parse(runAws(activeCfgArgs, target.region));
+			const activeEnv = activeCfg.Environment?.Variables || {};
+			const activeCodeDiffers = activeCfg.CodeSha256 !== sha256;
+			const activeEnvDiffers = Boolean(target.appBaseUrl) && activeEnv.APP_BASE_URL !== target.appBaseUrl;
+
+			if (!activeCodeDiffers && !activeEnvDiffers) {
+				console.log(`[${target.name}] In sync (${qualifier ? `${target.functionName}:${qualifier}` : target.functionName})`);
 				continue;
 			}
 
 			if (args.dryRun) {
 				console.log(
-					`[${target.name}] Would update ${target.functionName} (code=${codeNeedsUpdate}, appBaseUrl=${envNeedsUpdate ? target.appBaseUrl : 'unchanged'})`,
+					`[${target.name}] Would update ${qualifier ? `${target.functionName}:${qualifier}` : target.functionName} (code=${activeCodeDiffers}, appBaseUrl=${activeEnvDiffers ? target.appBaseUrl : 'unchanged'})`,
 				);
 				continue;
 			}
 
-			if (codeNeedsUpdate) {
+			const latestCfg = qualifier
+				? JSON.parse(runAws(['lambda', 'get-function-configuration', '--function-name', target.functionName], target.region))
+				: activeCfg;
+			const latestEnv = latestCfg.Environment?.Variables || {};
+			const latestCodeNeedsUpdate = latestCfg.CodeSha256 !== sha256;
+			const latestEnvNeedsUpdate = Boolean(target.appBaseUrl) && latestEnv.APP_BASE_URL !== target.appBaseUrl;
+
+			if (latestCodeNeedsUpdate) {
 				runAws(['lambda', 'update-function-code', '--function-name', target.functionName, '--zip-file', `fileb://${zipFile}`], target.region);
 				waitUntilUpdated(target.functionName, target.region);
 			}
 
-			if (envNeedsUpdate) {
-				const desiredEnv = { ...currentEnv, APP_BASE_URL: target.appBaseUrl };
+			if (latestEnvNeedsUpdate) {
+				const desiredEnv = { ...latestEnv, APP_BASE_URL: target.appBaseUrl };
 				runAws(
 					[
 						'lambda',
@@ -167,8 +198,29 @@ function main() {
 				waitUntilUpdated(target.functionName, target.region);
 			}
 
+			if (qualifier) {
+				const published = JSON.parse(runAws(['lambda', 'publish-version', '--function-name', target.functionName], target.region));
+				runAws(
+					[
+						'lambda',
+						'update-alias',
+						'--function-name',
+						target.functionName,
+						'--name',
+						qualifier,
+						'--function-version',
+						published.Version,
+					],
+					target.region,
+				);
+				console.log(
+					`[${target.name}] Updated ${target.functionName}:${qualifier} -> v${published.Version} (code=${activeCodeDiffers}, appBaseUrl=${activeEnvDiffers ? target.appBaseUrl : 'unchanged'})`,
+				);
+				continue;
+			}
+
 			console.log(
-				`[${target.name}] Updated ${target.functionName} (code=${codeNeedsUpdate}, appBaseUrl=${envNeedsUpdate ? target.appBaseUrl : 'unchanged'})`,
+				`[${target.name}] Updated ${target.functionName} (code=${activeCodeDiffers}, appBaseUrl=${activeEnvDiffers ? target.appBaseUrl : 'unchanged'})`,
 			);
 		}
 	} finally {

@@ -51,6 +51,13 @@ jobs:
           echo "Running Jest unit tests..."
           npm test -- --coverage=false
 
+      - name: Validate Cognito sync scripts and config
+        run: |
+          node --check scripts/sync-cognito-branding.mjs
+          node --check scripts/sync-cognito-custom-message.mjs
+          node --check cognito/custom-message/index.mjs
+          node -e "JSON.parse(require('fs').readFileSync('cognito/branding/settings.json', 'utf8'))"
+
   # Deploy job - only runs after linting passes
   deploy:
     name: Deploy to AWS
