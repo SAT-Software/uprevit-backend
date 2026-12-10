@@ -1,6 +1,7 @@
 import { ScheduledEvent } from 'aws-lambda';
 import { logError } from '../../utils/logger';
 import { processScheduledUsageEventRetries } from '../../utils/billing/usageEventChargebeeSync';
+import { ensureUsageEventIndexes } from '../../utils/billing/usageRecording';
 import { refreshElapsedPastDueChecks } from '../../utils/billing/chargebeeWebhooks';
 import { withTelemetry } from '../../utils/telemetry';
 
@@ -30,6 +31,7 @@ const sendHeartbeat = async (succeeded: boolean): Promise<void> => {
  */
 export const lambdaHandler = withTelemetry(async (_event: ScheduledEvent): Promise<void> => {
 	try {
+		await ensureUsageEventIndexes();
 		const result = await processScheduledUsageEventRetries();
 		const pastDueRefreshed = await refreshElapsedPastDueChecks().catch((error) => {
 			logError('Scheduled past due refresh failed', error);

@@ -109,6 +109,37 @@ const updateChargebeeSync = async ({
 	);
 };
 
+const recordFailedSyncAttempt = async ({
+	eventId,
+	deduplicationId,
+	previousAttempts,
+	usageTimestamp,
+	now,
+	lastError,
+}: {
+	eventId: ObjectId;
+	deduplicationId: string;
+	previousAttempts: number;
+	usageTimestamp: Date;
+	now: Date;
+	lastError: string;
+}): Promise<void> => {
+	const attempts = previousAttempts + 1;
+	const exhausted = attempts >= MAX_AUTOMATIC_ATTEMPTS;
+	await updateChargebeeSync({
+		eventId,
+		chargebeeSync: {
+			status: exhausted ? 'manual_correction_required' : 'failed',
+			deduplicationId,
+			attempts,
+			usageTimestamp,
+			lastAttemptAt: now,
+			lastError,
+		},
+	});
+	emitMonitoringMetric(exhausted ? 'UsageEventManualCorrectionRequired' : 'UsageEventSyncFailed');
+};
+
 export const trySyncUsageEventToChargebee = async ({
 	event,
 	account,
@@ -141,18 +172,14 @@ export const trySyncUsageEventToChargebee = async ({
 	}
 
 	if (!isChargebeeConfigured()) {
-		await updateChargebeeSync({
+		await recordFailedSyncAttempt({
 			eventId: event._id,
-			chargebeeSync: {
-				status: 'failed',
-				deduplicationId,
-				attempts: previousAttempts + 1,
-				usageTimestamp,
-				lastAttemptAt: now,
-				lastError: 'Chargebee is not configured',
-			},
+			deduplicationId,
+			previousAttempts,
+			usageTimestamp,
+			now,
+			lastError: 'Chargebee is not configured',
 		});
-		emitMonitoringMetric('UsageEventSyncFailed');
 		return;
 	}
 
@@ -177,21 +204,33 @@ export const trySyncUsageEventToChargebee = async ({
 			workspaceId: event.workspaceId.toString(),
 		});
 
-		const attempts = previousAttempts + 1;
-		const exhausted = attempts >= MAX_AUTOMATIC_ATTEMPTS;
-		await updateChargebeeSync({
+		await recordFailedSyncAttempt({
 			eventId: event._id,
-			chargebeeSync: {
-				status: exhausted ? 'manual_correction_required' : 'failed',
-				deduplicationId,
-				attempts,
-				usageTimestamp,
-				lastAttemptAt: now,
-				lastError,
-			},
+			deduplicationId,
+			previousAttempts,
+			usageTimestamp,
+			now,
+			lastError,
 		});
-		emitMonitoringMetric(exhausted ? 'UsageEventManualCorrectionRequired' : 'UsageEventSyncFailed');
 	}
+};
+
+export const requeuePendingLinkUsageEventsForWorkspace = async (workspaceId: ObjectId): Promise<number> => {
+	const db = await getDb();
+	const result = await db.collection<UsageEvent>(USAGE_EVENTS_COLLECTION).updateMany(
+		{
+			workspaceId,
+			metric: { $in: ['completed_export', 'upload_bytes'] },
+			'chargebeeSync.status': 'pending_link',
+		},
+		{
+			$set: {
+				'chargebeeSync.status': 'pending',
+				updatedAt: new Date(),
+			},
+		},
+	);
+	return result.modifiedCount;
 };
 
 export const countFailedUsageEventSyncs = async (workspaceId: ObjectId): Promise<number> => {

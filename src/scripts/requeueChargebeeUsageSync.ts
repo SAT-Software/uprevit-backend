@@ -1,10 +1,12 @@
 import { MongoClient, ServerApiVersion } from 'mongodb';
 import { USAGE_EVENTS_COLLECTION, type UsageEvent } from '../models/billing';
+import { buildChargebeeDeduplicationId } from '../utils/billing/usageEventChargebeeSync';
 
 /**
  * Requeues usage events that never reached a Chargebee meter: uploads sent with the old `upload_mb`
  * property (synced without a stored usage timestamp) and events that ran out of automatic retries.
- * The scheduled retry job then sends them again as late events at the current time.
+ * Legacy synced uploads receive a separate deterministic deduplication ID so recent ones within
+ * Chargebee's 12-hour window are not ignored as duplicates of the old `upload_mb` event.
  * Safe to run twice: resent events store their usage timestamp and no longer match.
  *
  * Usage: MONGODB_URI=... DB_NAME=... npm run requeue:chargebee-usage-sync -- [--dry-run]
@@ -19,12 +21,16 @@ const main = async () => {
 	await client.connect();
 	try {
 		const collection = client.db(DB_NAME).collection<UsageEvent>(USAGE_EVENTS_COLLECTION);
-		const filter = {
-			$or: [
-				{ 'metric': 'upload_bytes' as const, 'chargebeeSync.status': 'synced' as const, 'chargebeeSync.usageTimestamp': { $exists: false } },
-				{ 'metric': { $in: ['completed_export' as const, 'upload_bytes' as const] }, 'chargebeeSync.status': 'manual_correction_required' as const },
-			],
+		const legacyUploadFilter = {
+			'metric': 'upload_bytes' as const,
+			'chargebeeSync.status': 'synced' as const,
+			'chargebeeSync.usageTimestamp': { $exists: false },
 		};
+		const manualCorrectionFilter = {
+			'metric': { $in: ['completed_export' as const, 'upload_bytes' as const] },
+			'chargebeeSync.status': 'manual_correction_required' as const,
+		};
+		const filter = { $or: [legacyUploadFilter, manualCorrectionFilter] };
 
 		const summary = await collection.aggregate([
 			{ $match: filter },
@@ -41,15 +47,41 @@ const main = async () => {
 			return;
 		}
 
-		const result = await collection.updateMany(filter, {
+		const now = new Date();
+		const legacyUploads = await collection
+			.find(legacyUploadFilter, { projection: { _id: 1, idempotencyKey: 1 } })
+			.toArray();
+		let requeued = 0;
+		if (legacyUploads.length > 0) {
+			const bulkResult = await collection.bulkWrite(
+				legacyUploads.map((event) => ({
+					updateOne: {
+						filter: { _id: event._id, ...legacyUploadFilter },
+						update: {
+							$set: {
+								'chargebeeSync.status': 'failed' as const,
+								'chargebeeSync.attempts': 0,
+								'chargebeeSync.deduplicationId': buildChargebeeDeduplicationId(`${event.idempotencyKey}:upload_gb_resync`),
+								'chargebeeSync.lastError': 'Requeued for Chargebee resync',
+								'updatedAt': now,
+							},
+						},
+					},
+				})),
+			);
+			requeued += bulkResult.modifiedCount;
+		}
+
+		const manualResult = await collection.updateMany(manualCorrectionFilter, {
 			$set: {
 				'chargebeeSync.status': 'failed',
 				'chargebeeSync.attempts': 0,
 				'chargebeeSync.lastError': 'Requeued for Chargebee resync',
-				'updatedAt': new Date(),
+				'updatedAt': now,
 			},
 		});
-		console.log(`Requeued ${result.modifiedCount} usage events`);
+		requeued += manualResult.modifiedCount;
+		console.log(`Requeued ${requeued} usage events`);
 	} finally {
 		await client.close();
 	}

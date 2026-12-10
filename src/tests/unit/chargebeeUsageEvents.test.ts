@@ -15,6 +15,7 @@ const {
 } = require('../../utils/billing/chargebeeUsageEvents');
 const {
 	buildChargebeeDeduplicationId,
+	requeuePendingLinkUsageEventsForWorkspace,
 	trySyncUsageEventToChargebee,
 } = require('../../utils/billing/usageEventChargebeeSync');
 
@@ -255,6 +256,67 @@ describe('chargebee usage events', () => {
 
 		const requestBody = JSON.parse((fetchMock.mock.calls[0] as any)[1].body as string);
 		expect(requestBody.usage_timestamp).toBe(usageTimestamp.getTime());
+	});
+
+	it('marks events manual_correction_required when Chargebee config is missing on the 72nd attempt', async () => {
+		delete process.env.CHARGEBEE_API_KEY;
+		const eventId = new ObjectId();
+
+		await trySyncUsageEventToChargebee({
+			event: {
+				_id: eventId,
+				workspaceId: new ObjectId(),
+				metric: 'completed_export',
+				source: 'export_job',
+				idempotencyKey: 'export:unconfigured',
+				occurredAt: recentOccurredAt(),
+				chargebeeSync: {
+					status: 'failed',
+					deduplicationId: buildChargebeeDeduplicationId('export:unconfigured'),
+					attempts: 71,
+				},
+			},
+			account: {
+				_id: new ObjectId(),
+				workspaceId: new ObjectId(),
+				chargebee: { subscriptionId: 'sub_123' },
+			},
+		});
+
+		expect(updateOne).toHaveBeenCalledWith(
+			{ _id: eventId },
+			expect.objectContaining({
+				$set: expect.objectContaining({
+					chargebeeSync: expect.objectContaining({
+						status: 'manual_correction_required',
+						attempts: 72,
+						lastError: 'Chargebee is not configured',
+					}),
+				}),
+			}),
+		);
+	});
+
+	it('requeues pending_link usage events to pending for a workspace', async () => {
+		const updateMany = jest.fn(async () => ({ modifiedCount: 3 }));
+		dbModule.getDb.mockResolvedValue({
+			collection: () => ({ updateMany }),
+		});
+		const workspaceId = new ObjectId();
+
+		await expect(requeuePendingLinkUsageEventsForWorkspace(workspaceId)).resolves.toBe(3);
+		expect(updateMany).toHaveBeenCalledWith(
+			{
+				workspaceId,
+				metric: { $in: ['completed_export', 'upload_bytes'] },
+				'chargebeeSync.status': 'pending_link',
+			},
+			expect.objectContaining({
+				$set: expect.objectContaining({
+					'chargebeeSync.status': 'pending',
+				}),
+			}),
+		);
 	});
 
 	it('ingestExportUsageEvent throws when Chargebee is not configured', async () => {

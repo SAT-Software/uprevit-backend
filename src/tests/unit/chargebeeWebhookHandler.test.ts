@@ -1,3 +1,4 @@
+import { ObjectId } from 'mongodb';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { APIGatewayProxyEvent } from 'aws-lambda';
 
@@ -12,7 +13,12 @@ jest.mock('../../utils/billing/chargebeeWebhooks', () => ({
 	syncPastDueFromChargebee: jest.fn(async () => true),
 }));
 
+jest.mock('../../utils/billing/usageEventChargebeeSync', () => ({
+	requeuePendingLinkUsageEventsForWorkspace: jest.fn(async () => 0),
+}));
+
 const webhooks = jest.requireMock('../../utils/billing/chargebeeWebhooks') as any;
+const usageSync = jest.requireMock('../../utils/billing/usageEventChargebeeSync') as any;
 
 const { lambdaHandler } = require('../../controllers/billing/chargebeeWebhook');
 
@@ -75,6 +81,25 @@ describe('chargebeeWebhook handler input validation', () => {
 
 		expect(response.statusCode).toBe(200);
 		expect(webhooks.syncPastDueFromChargebee).toHaveBeenCalledWith('sub_1');
+	});
+
+	it('requeues pending_link usage events when a webhook attaches a subscription by customer id', async () => {
+		const workspaceId = new ObjectId();
+		webhooks.findBillingAccountByChargebeeCustomerId.mockResolvedValueOnce({
+			_id: new ObjectId(),
+			workspaceId,
+			chargebee: { customerId: 'cus_1' },
+		});
+
+		const response = await lambdaHandler(buildEvent({
+			id: 'evt-link-1',
+			event_type: 'subscription_created',
+			content: { subscription: { id: 'sub_1', customer_id: 'cus_1', status: 'active' } },
+		}));
+
+		expect(response.statusCode).toBe(200);
+		expect(webhooks.applyChargebeeSubscriptionMirror).toHaveBeenCalledTimes(1);
+		expect(usageSync.requeuePendingLinkUsageEventsForWorkspace).toHaveBeenCalledWith(workspaceId);
 	});
 
 	it('ignores operator-shaped values on events it does not process', async () => {
