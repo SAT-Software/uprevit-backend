@@ -1595,6 +1595,34 @@ Resources:
     Metadata:
       BuildMethod: makefile
 
+  ReplyToWorkflowDiscussionFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/workflows/replyToWorkflowDiscussion.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+            - Effect: Allow
+              Action:
+                - ses:SendEmail
+              Resource: !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*"
+      Events:
+        ReplyToWorkflowDiscussion:
+          Type: Api
+          Properties:
+            Path: /workflows/{workflowId}/discussion/{itemId}/replies
+            Method: post
+    Metadata:
+      BuildMethod: makefile
+
   ReplaceWorkflowAssignmentFunction:
     Type: AWS::Serverless::Function
     Properties:
