@@ -19,6 +19,14 @@ export type WorkflowDiscussionAttachment = {
 	sizeBytes: number;
 };
 
+export type WorkflowDiscussionReply = {
+	_id: ObjectId;
+	authorSnapshot: WorkflowActorSnapshot;
+	body: string;
+	attachments?: WorkflowDiscussionAttachment[];
+	createdAt: Date;
+};
+
 export type WorkflowDiscussionItem = {
 	_id?: ObjectId;
 	workspaceId: ObjectId;
@@ -34,4 +42,5 @@ export type WorkflowDiscussionItem = {
 	addressedBySnapshot?: WorkflowActorSnapshot;
 	addressNote?: string;
 	addressedAt?: Date;
+	replies?: WorkflowDiscussionReply[];
 };

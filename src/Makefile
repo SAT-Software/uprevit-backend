@@ -57,6 +57,7 @@ build-CompleteWorkflowFunction: ENTRY := controllers/workflows/completeWorkflow.
 build-GetWorkflowHistoryFunction: ENTRY := controllers/workflows/getWorkflowHistory.ts
 build-GetWorkflowDiscussionFunction: ENTRY := controllers/workflows/getWorkflowDiscussion.ts
 build-AddWorkflowCommentFunction: ENTRY := controllers/workflows/addWorkflowComment.ts
+build-ReplyToWorkflowDiscussionFunction: ENTRY := controllers/workflows/replyToWorkflowDiscussion.ts
 build-AddressWorkflowChangeRequestFunction: ENTRY := controllers/workflows/addressWorkflowChangeRequest.ts
 build-ReplaceWorkflowAssignmentFunction: ENTRY := controllers/workflows/replaceWorkflowAssignment.ts
 build-SendWorkflowReminderFunction: ENTRY := controllers/workflows/sendWorkflowReminder.ts

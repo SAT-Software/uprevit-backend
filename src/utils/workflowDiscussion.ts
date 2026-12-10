@@ -95,16 +95,18 @@ export const recordAttachmentUploads = (workspaceId: ObjectId, attachments: Work
 		.catch((err) => logError('Workflow attachment usage recording failed', err, { workspaceId: workspaceId.toString() }));
 
 /**
- * Adds a short-lived view `url` to every attachment.
+ * Adds a short-lived view `url` to every attachment, including those on replies.
  * @param {WorkflowDiscussionItem[]} items Discussion items
  * @param {ObjectId} workspaceId Workspace the attachments belong to
  * @return {Promise<WorkflowDiscussionItem[]>} Items with signed attachment URLs
  */
 export const withAttachmentUrls = async (items: WorkflowDiscussionItem[], workspaceId: ObjectId) => {
-	const urls = await createPresignedGetUrlMap(items.flatMap((item) => item.attachments?.map(({ key }) => key) ?? []), { workspaceId });
-	return items.map((item) => item.attachments?.length
-		? { ...item, attachments: item.attachments.map((attachment) => ({ ...attachment, url: urls.get(attachment.key) })) }
-		: item);
+	const keys = items.flatMap((item) => [item, ...(item.replies ?? [])].flatMap((entry) => entry.attachments?.map(({ key }) => key) ?? []));
+	const urls = await createPresignedGetUrlMap(keys, { workspaceId });
+	const sign = <T extends { attachments?: WorkflowDiscussionAttachment[] }>(entry: T): T => (entry.attachments?.length
+		? { ...entry, attachments: entry.attachments.map((attachment) => ({ ...attachment, url: urls.get(attachment.key) })) }
+		: entry);
+	return items.map((item) => sign(item.replies?.length ? { ...item, replies: item.replies.map(sign) } : item));
 };
 
 export const scopeLabel = (workflow: Workflow, scope: WorkflowDiscussionScope) =>

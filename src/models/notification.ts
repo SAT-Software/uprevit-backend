@@ -12,6 +12,7 @@ export type NotificationType =
 	| 'workflow.approved'
 	| 'workflow.changes_requested'
 	| 'workflow.change_request_addressed'
+	| 'workflow.discussion_reply'
 	| 'workflow.content_changed'
 	| 'workflow.approver_replaced'
 	| 'workflow.approver_unavailable'
