@@ -60,6 +60,7 @@ export type UsageEventChargebeeSync = {
 	status: UsageEventChargebeeSyncStatus;
 	deduplicationId: string;
 	attempts: number;
+	usageTimestamp?: Date;
 	lastAttemptAt?: Date;
 	nextAttemptAt?: Date;
 	syncedAt?: Date;

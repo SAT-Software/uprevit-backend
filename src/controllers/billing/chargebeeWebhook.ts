@@ -20,6 +20,7 @@ import {
 	resolveChargebeeSubscriptionForMirror,
 	syncPastDueFromChargebee,
 } from '../../utils/billing/chargebeeWebhooks';
+import { requeuePendingLinkUsageEventsForWorkspace } from '../../utils/billing/usageEventChargebeeSync';
 import { withTelemetry } from '../../utils/telemetry';
 
 const safeCompare = (left: string, right: string): boolean => {
@@ -152,6 +153,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 
 			const resolvedSubscription = await resolveChargebeeSubscriptionForMirror(account, subscription);
 			await applyChargebeeSubscriptionMirror({ account, subscription: resolvedSubscription });
+			await requeuePendingLinkUsageEventsForWorkspace(account.workspaceId);
 		}
 
 		if (invoiceSubscriptionId) {
