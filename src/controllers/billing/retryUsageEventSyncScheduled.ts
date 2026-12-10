@@ -23,7 +23,7 @@ const sendHeartbeat = async (succeeded: boolean): Promise<void> => {
 };
 
 /**
- * Scheduled job that retries failed Chargebee usage event syncs within the 12-hour window
+ * Scheduled job that retries failed Chargebee usage event syncs
  * and refreshes past due once an invoice deadline elapses.
  * @param {ScheduledEvent} _event EventBridge scheduled event
  * @return {Promise<void>}

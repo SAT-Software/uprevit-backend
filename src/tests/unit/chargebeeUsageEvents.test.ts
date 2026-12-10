@@ -8,7 +8,7 @@ jest.mock('../../utils/db', () => ({
 const dbModule = jest.requireMock('../../utils/db') as any;
 
 const {
-	bytesToUploadMb,
+	bytesToUploadGb,
 	ingestExportUsageEvent,
 	ingestUploadUsageEvent,
 	isChargebeeConfigured,
@@ -44,11 +44,10 @@ describe('chargebee usage events', () => {
 		expect(isChargebeeConfigured()).toBe(false);
 	});
 
-	it('converts upload bytes to fractional MB', () => {
-		expect(bytesToUploadMb(3 * 1024 * 1024)).toBe(3);
-		expect(bytesToUploadMb(1024 * 1024)).toBe(1);
-		expect(bytesToUploadMb(1024 * 1024 + 1)).toBeCloseTo(1 + 1 / (1024 * 1024));
-		expect(bytesToUploadMb(512 * 1024)).toBe(0.5);
+	it('converts upload bytes to fractional GB', () => {
+		expect(bytesToUploadGb(3 * 1024 * 1024 * 1024)).toBe(3);
+		expect(bytesToUploadGb(512 * 1024 * 1024)).toBe(0.5);
+		expect(bytesToUploadGb(1024 * 1024)).toBeCloseTo(1 / 1024);
 	});
 
 	it('builds stable unique Chargebee deduplication IDs within the length limit', () => {
@@ -164,7 +163,7 @@ describe('chargebee usage events', () => {
 		expect(requestBody.deduplication_id).toBe(buildChargebeeDeduplicationId(idempotencyKey));
 	});
 
-	it('posts upload usage to Chargebee with whole upload_mb', async () => {
+	it('posts upload usage to Chargebee as uploads in GB', async () => {
 		const fetchMock = jest.fn(async () => ({ ok: true, text: async () => '' }));
 		global.fetch = fetchMock as any;
 
@@ -172,7 +171,7 @@ describe('chargebee usage events', () => {
 		const workspaceId = new ObjectId();
 		const accountId = new ObjectId();
 		const occurredAt = recentOccurredAt();
-		const uploadBytes = 3 * 1024 * 1024;
+		const uploadBytes = 3 * 1024 * 1024 * 1024;
 
 		await trySyncUsageEventToChargebee({
 			event: {
@@ -191,7 +190,71 @@ describe('chargebee usage events', () => {
 		});
 
 		const requestBody = JSON.parse((fetchMock.mock.calls[0] as any)[1].body as string);
-		expect(requestBody.properties).toEqual({ upload_mb: 3 });
+		expect(requestBody.properties).toEqual({ uploads: 3 });
+	});
+
+	it('sends events older than the Chargebee window with the current timestamp', async () => {
+		const fetchMock = jest.fn(async () => ({ ok: true, text: async () => '' }));
+		global.fetch = fetchMock as any;
+		const eventId = new ObjectId();
+		const before = Date.now();
+
+		await trySyncUsageEventToChargebee({
+			event: {
+				_id: eventId,
+				workspaceId: new ObjectId(),
+				metric: 'completed_export',
+				source: 'export_job',
+				idempotencyKey: 'export:late',
+				occurredAt: new Date(before - 13 * 60 * 60 * 1000),
+				chargebeeSync: { status: 'manual_correction_required', deduplicationId: 'x', attempts: 72 },
+			},
+			account: {
+				_id: new ObjectId(),
+				workspaceId: new ObjectId(),
+				chargebee: { subscriptionId: 'sub_123' },
+			},
+		});
+
+		const requestBody = JSON.parse((fetchMock.mock.calls[0] as any)[1].body as string);
+		expect(requestBody.usage_timestamp).toBeGreaterThanOrEqual(before);
+		expect(updateOne).toHaveBeenCalledWith(
+			{ _id: eventId },
+			expect.objectContaining({
+				$set: expect.objectContaining({
+					chargebeeSync: expect.objectContaining({
+						status: 'synced',
+						usageTimestamp: new Date(requestBody.usage_timestamp),
+					}),
+				}),
+			}),
+		);
+	});
+
+	it('reuses the stored late-sync timestamp while it is inside the window', async () => {
+		const fetchMock = jest.fn(async () => ({ ok: true, text: async () => '' }));
+		global.fetch = fetchMock as any;
+		const usageTimestamp = new Date(Date.now() - 60 * 60 * 1000);
+
+		await trySyncUsageEventToChargebee({
+			event: {
+				_id: new ObjectId(),
+				workspaceId: new ObjectId(),
+				metric: 'completed_export',
+				source: 'export_job',
+				idempotencyKey: 'export:late',
+				occurredAt: new Date(Date.now() - 48 * 60 * 60 * 1000),
+				chargebeeSync: { status: 'failed', deduplicationId: 'x', attempts: 1, usageTimestamp },
+			},
+			account: {
+				_id: new ObjectId(),
+				workspaceId: new ObjectId(),
+				chargebee: { subscriptionId: 'sub_123' },
+			},
+		});
+
+		const requestBody = JSON.parse((fetchMock.mock.calls[0] as any)[1].body as string);
+		expect(requestBody.usage_timestamp).toBe(usageTimestamp.getTime());
 	});
 
 	it('ingestExportUsageEvent throws when Chargebee is not configured', async () => {
@@ -203,7 +266,7 @@ describe('chargebee usage events', () => {
 		})).rejects.toThrow('Chargebee is not configured');
 	});
 
-	it('ingestUploadUsageEvent sends upload_mb property', async () => {
+	it('ingestUploadUsageEvent sends uploads property', async () => {
 		const fetchMock = jest.fn(async () => ({ ok: true, text: async () => '' }));
 		global.fetch = fetchMock as any;
 
@@ -211,10 +274,10 @@ describe('chargebee usage events', () => {
 			subscriptionId: 'sub_123',
 			deduplicationId: 'upload:abc123',
 			usageTimestamp: new Date('2026-06-01T00:00:00.000Z'),
-			uploadBytes: 5 * 1024 * 1024,
+			uploadBytes: 5 * 1024 * 1024 * 1024,
 		});
 
 		const requestBody = JSON.parse((fetchMock.mock.calls[0] as any)[1].body as string);
-		expect(requestBody.properties).toEqual({ upload_mb: 5 });
+		expect(requestBody.properties).toEqual({ uploads: 5 });
 	});
 });
