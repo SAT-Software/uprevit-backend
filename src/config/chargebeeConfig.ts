@@ -20,30 +20,27 @@ export const getChargebeeWebhookUsername = (): string =>
 export const getChargebeeWebhookPassword = (): string =>
 	process.env.CHARGEBEE_WEBHOOK_PASSWORD?.trim() ?? '';
 
-/** All configured seat add-on item price IDs (monthly, yearly, and legacy single/comma-separated). */
+/** All configured seat add-on item price IDs (monthly and legacy single/comma-separated). */
 export const getChargebeeSeatAddonItemPriceIds = (): string[] =>
 	parseChargebeeItemPriceIds(
 		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID,
 		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY,
-		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY,
 	);
 
-/** All configured Approver seat add-on item price IDs (monthly and yearly). */
+/** All configured Approver seat add-on item price IDs (monthly). */
 export const getChargebeeApproverSeatAddonItemPriceIds = (): string[] =>
 	parseChargebeeItemPriceIds(
 		process.env.CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY,
-		process.env.CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY,
 	);
 
-/** All configured SSO add-on item price IDs (monthly, yearly, and legacy single/comma-separated). */
+/** All configured SSO add-on item price IDs (monthly and legacy single/comma-separated). */
 export const getChargebeeSsoAddonItemPriceIds = (): string[] =>
 	parseChargebeeItemPriceIds(
 		process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID,
 		process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY,
-		process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY,
 	);
 
-/** @deprecated Prefer getChargebeeSeatAddonItemPriceIds for multi-cadence matching. */
+/** @deprecated Prefer getChargebeeSeatAddonItemPriceIds for configured item price matching. */
 export const getChargebeeSeatAddonItemPriceId = (): string =>
 	getChargebeeSeatAddonItemPriceIds()[0] ?? '';
 

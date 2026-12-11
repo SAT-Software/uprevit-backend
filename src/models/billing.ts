@@ -1,6 +1,6 @@
 import { ObjectId } from 'mongodb';
 
-export type BillingCadence = 'monthly' | 'yearly';
+export type BillingCadence = 'monthly';
 export type BillingAccountStatus = 'draft' | 'pilot' | 'active' | 'past_due' | 'cancelled';
 export type BillingPaymentMode = 'offline_wire' | 'provider_bank_transfer' | 'manual_external';
 export type EnforcementMode = 'overage' | 'block';
