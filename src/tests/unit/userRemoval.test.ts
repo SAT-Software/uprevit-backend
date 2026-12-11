@@ -51,7 +51,6 @@ const billingEnforcement = jest.requireMock('../../utils/billing/enforcement') a
 
 const {
 	deactivateWorkspaceUser,
-	countActiveWorkspaceAdmins,
 	reactivateWorkspaceUser,
 	UserRemovalError,
 	UserReactivationError,

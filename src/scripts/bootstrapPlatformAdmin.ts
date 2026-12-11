@@ -1,4 +1,3 @@
-/* eslint-disable require-jsdoc */
 import { MongoClient, ServerApiVersion } from 'mongodb';
 import {
 	PLATFORM_ADMINS_COLLECTION,
