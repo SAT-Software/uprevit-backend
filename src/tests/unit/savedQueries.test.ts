@@ -50,8 +50,8 @@ describe('saved queries', () => {
 		find: jest.fn((_filter: unknown) => ({ sort })),
 		findOne: jest.fn(async () => null as unknown),
 		insertOne: jest.fn(async (_doc: Record<string, unknown>) => ({ acknowledged: true })),
-		findOneAndUpdate: jest.fn(async () => null as unknown),
-		deleteOne: jest.fn(async () => ({ deletedCount: 0 })),
+		findOneAndUpdate: jest.fn(async (..._args: unknown[]) => null as unknown),
+		deleteOne: jest.fn(async (..._args: unknown[]) => ({ deletedCount: 0 })),
 		countDocuments: jest.fn(async () => 0),
 	};
 

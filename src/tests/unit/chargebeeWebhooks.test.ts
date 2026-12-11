@@ -361,7 +361,7 @@ describe('syncPastDueFromChargebee', () => {
 	});
 
 	it('uses open invoice balances instead of due_invoices_count', async () => {
-		const updateOne = jest.fn<() => Promise<unknown>>().mockResolvedValue({ acknowledged: true });
+		const updateOne = jest.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue({ acknowledged: true });
 		const findOne = jest.fn<() => Promise<unknown>>()
 			.mockResolvedValueOnce(account)
 			.mockResolvedValueOnce({ ...account, pastDue: true, status: 'past_due' });
@@ -399,7 +399,7 @@ describe('syncPastDueFromChargebee', () => {
 	});
 
 	it('clears past due when invoices have no amount due despite due_invoices_count', async () => {
-		const updateOne = jest.fn<() => Promise<unknown>>().mockResolvedValue({ acknowledged: true });
+		const updateOne = jest.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue({ acknowledged: true });
 		const findOne = jest.fn<() => Promise<unknown>>()
 			.mockResolvedValueOnce(account)
 			.mockResolvedValueOnce({ ...account, pastDue: false, status: 'active' });
@@ -442,8 +442,8 @@ describe('claimChargebeeWebhook', () => {
 	});
 
 	const mockCollection = ({
-		insertOne = jest.fn<() => Promise<unknown>>().mockRejectedValue({ code: 11000 }),
-		findOneAndUpdate = jest.fn<() => Promise<unknown>>().mockResolvedValue(null),
+		insertOne = jest.fn<(...args: unknown[]) => Promise<unknown>>().mockRejectedValue({ code: 11000 }),
+		findOneAndUpdate = jest.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue(null),
 		findOne = jest.fn<() => Promise<unknown>>().mockResolvedValue({ status: 'processed' }),
 	} = {}) => {
 		mockGetDb.mockResolvedValue({
@@ -458,7 +458,7 @@ describe('claimChargebeeWebhook', () => {
 	};
 
 	it('returns claimed on first insert', async () => {
-		const { insertOne } = mockCollection({ insertOne: jest.fn<() => Promise<unknown>>().mockResolvedValue({ acknowledged: true }) });
+		const { insertOne } = mockCollection({ insertOne: jest.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue({ acknowledged: true }) });
 
 		await expect(claimChargebeeWebhook('evt_1', 'invoice_generated')).resolves.toBe('claimed');
 		expect(insertOne).toHaveBeenCalledWith(expect.objectContaining({ eventId: 'evt_1', status: 'processing' }));
@@ -479,7 +479,7 @@ describe('claimChargebeeWebhook', () => {
 	it('reclaims a stale processing lease', async () => {
 		const now = new Date('2026-11-12T10:00:00.000Z');
 		const { findOneAndUpdate } = mockCollection({
-			findOneAndUpdate: jest.fn<() => Promise<unknown>>().mockResolvedValue({ eventId: 'evt_1' }),
+			findOneAndUpdate: jest.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue({ eventId: 'evt_1' }),
 		});
 
 		await expect(claimChargebeeWebhook('evt_1', 'invoice_generated', now)).resolves.toBe('claimed');

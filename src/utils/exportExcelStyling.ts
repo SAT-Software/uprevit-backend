@@ -1,11 +1,3 @@
-require('core-js/modules/es.promise');
-require('core-js/modules/es.string.includes');
-require('core-js/modules/es.object.assign');
-require('core-js/modules/es.object.keys');
-require('core-js/modules/es.symbol');
-require('core-js/modules/es.symbol.async-iterator');
-require('regenerator-runtime/runtime');
-
 /**
  * Applies standard styling to an Excel worksheet.
  * Includes header styling with background color, borders on all cells,

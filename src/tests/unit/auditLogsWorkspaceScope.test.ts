@@ -25,7 +25,7 @@ const buildCollection = () => {
 	chain.sort = jest.fn(() => chain);
 	chain.skip = jest.fn(() => chain);
 	chain.limit = jest.fn(() => chain);
-	return { find: jest.fn(() => chain), countDocuments: jest.fn(async () => 0), findOne: jest.fn(), createIndex: jest.fn(async () => 'index') };
+	return { find: jest.fn((..._args: unknown[]) => chain), countDocuments: jest.fn(async () => 0), findOne: jest.fn(), createIndex: jest.fn(async () => 'index') };
 };
 
 const buildEvent = (queryStringParameters: Record<string, string>): APIGatewayProxyEvent => ({
