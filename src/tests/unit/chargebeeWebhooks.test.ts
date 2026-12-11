@@ -36,10 +36,8 @@ const mockListChargebeeInvoicesForCustomer = listChargebeeInvoicesForCustomer as
 const clearAddonEnv = () => {
 	delete process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID;
 	delete process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY;
-	delete process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY;
 	delete process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID;
 	delete process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY;
-	delete process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY;
 };
 
 describe('chargebee webhooks mirror', () => {
@@ -68,9 +66,9 @@ describe('chargebee webhooks mirror', () => {
 
 	beforeEach(() => {
 		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY = 'seat-addon-monthly';
-		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY = 'User-Seats-USD-Yearly';
+		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID = 'User-Seats-USD-Monthly';
 		process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY = 'sso-addon-monthly';
-		process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY = 'sso-addon-yearly';
+		process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID = 'sso-addon-legacy';
 	});
 
 	afterEach(() => {
@@ -102,14 +100,14 @@ describe('chargebee webhooks mirror', () => {
 		expect(update.billingCadence).toBe('monthly');
 	});
 
-	it('resolves seats from configured yearly item price ID', () => {
+	it('resolves seats from configured legacy item price ID', () => {
 		const update = buildChargebeeMirrorUpdate(baseAccount, {
 			id: 'sub_123',
 			customer_id: 'cust_123',
 			status: 'active',
 			subscription_items: [
-				{ item_price_id: 'uprevit-platform-USD-Yearly', item_type: 'plan', quantity: 1 },
-				{ item_price_id: 'User-Seats-USD-Yearly', item_type: 'addon', quantity: 5 },
+				{ item_price_id: 'uprevit-platform-USD-Monthly', item_type: 'plan', quantity: 1 },
+				{ item_price_id: 'User-Seats-USD-Monthly', item_type: 'addon', quantity: 5 },
 			],
 		});
 
@@ -118,15 +116,15 @@ describe('chargebee webhooks mirror', () => {
 
 	it('keeps fallback seats when configured IDs do not match subscription items', () => {
 		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY = 'wrong-seat-addon-id';
-		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY = 'also-wrong';
+		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID = 'also-wrong';
 
 		const update = buildChargebeeMirrorUpdate(baseAccount, {
 			id: 'sub_123',
 			customer_id: 'cust_123',
 			status: 'active',
 			subscription_items: [
-				{ item_price_id: 'uprevit-platform-USD-Yearly', item_type: 'plan', quantity: 1 },
-				{ item_price_id: 'User-Seats-USD-Yearly', item_type: 'addon', quantity: 9 },
+				{ item_price_id: 'uprevit-platform-USD-Monthly', item_type: 'plan', quantity: 1 },
+				{ item_price_id: 'User-Seats-USD-Monthly', item_type: 'addon', quantity: 9 },
 			],
 		});
 
@@ -141,8 +139,8 @@ describe('chargebee webhooks mirror', () => {
 			customer_id: 'cust_123',
 			status: 'active',
 			subscription_items: [
-				{ item_price_id: 'uprevit-platform-USD-Yearly', item_type: 'plan', quantity: 1 },
-				{ item_price_id: 'User-Seats-USD-Yearly', item_type: 'addon', quantity: 8 },
+				{ item_price_id: 'uprevit-platform-USD-Monthly', item_type: 'plan', quantity: 1 },
+				{ item_price_id: 'User-Seats-USD-Monthly', item_type: 'addon', quantity: 8 },
 			],
 		});
 
@@ -157,21 +155,21 @@ describe('chargebee webhooks mirror', () => {
 			customer_id: 'cust_123',
 			status: 'active',
 			subscription_items: [
-				{ item_price_id: 'uprevit-platform-USD-Yearly', item_type: 'plan', quantity: 1 },
+				{ item_price_id: 'uprevit-platform-USD-Monthly', item_type: 'plan', quantity: 1 },
 			],
 		});
 
 		expect(update.limits?.seats).toBe(5);
 	});
 
-	it('matches SSO addon from yearly configured item price ID', () => {
+	it('matches SSO addon from legacy configured item price ID', () => {
 		const update = buildChargebeeMirrorUpdate(baseAccount, {
 			id: 'sub_123',
 			customer_id: 'cust_123',
 			status: 'active',
 			subscription_items: [
-				{ item_price_id: 'platform-yearly', item_type: 'plan', quantity: 1 },
-				{ item_price_id: 'sso-addon-yearly', item_type: 'addon', quantity: 1 },
+				{ item_price_id: 'platform-monthly', item_type: 'plan', quantity: 1 },
+				{ item_price_id: 'sso-addon-legacy', item_type: 'addon', quantity: 1 },
 			],
 		});
 
@@ -228,10 +226,10 @@ describe('resolveSubscriptionSeatQuantity', () => {
 	it('matches any configured seat item price ID', () => {
 		const seats = resolveSubscriptionSeatQuantity(
 			[
-				{ item_price_id: 'platform-yearly', item_type: 'plan', quantity: 1 },
-				{ item_price_id: 'seat-addon-yearly', item_type: 'addon', quantity: 7 },
+				{ item_price_id: 'platform-monthly', item_type: 'plan', quantity: 1 },
+				{ item_price_id: 'seat-addon-legacy', item_type: 'addon', quantity: 7 },
 			],
-			['seat-addon-monthly', 'seat-addon-yearly'],
+			['seat-addon-monthly', 'seat-addon-legacy'],
 			3,
 		);
 

@@ -21,7 +21,7 @@ import { serializeBillingAccount } from '../../utils/billing/serializers';
 import { withTelemetry } from '../../utils/telemetry';
 
 const ACCOUNT_STATUSES: BillingAccountStatus[] = ['draft', 'pilot', 'active', 'past_due', 'cancelled'];
-const CADENCES: BillingCadence[] = ['monthly', 'yearly'];
+const CADENCES: BillingCadence[] = ['monthly'];
 const PAYMENT_MODES: BillingPaymentMode[] = ['offline_wire', 'provider_bank_transfer', 'manual_external'];
 const ENFORCEMENT_MODES: EnforcementMode[] = ['overage', 'block'];
 
@@ -87,7 +87,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		}
 		if (input.billingCadence !== undefined) {
 			if (!CADENCES.includes(input.billingCadence)) {
-				return ResponseWrapper.badRequest('billingCadence must be monthly or yearly');
+				return ResponseWrapper.badRequest('billingCadence must be monthly');
 			}
 			updates.billingCadence = input.billingCadence;
 		}

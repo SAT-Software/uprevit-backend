@@ -90,7 +90,6 @@ const unixToDate = (value?: number): Date | undefined => {
 };
 
 const mapBillingCadence = (subscription: ChargebeeSubscription): BillingCadence | undefined => {
-	if (subscription.billing_period_unit === 'year') return 'yearly';
 	if (subscription.billing_period_unit === 'month') return 'monthly';
 	return undefined;
 };
