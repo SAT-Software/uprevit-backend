@@ -21,7 +21,7 @@ const {
 
 describe('chargebee usage events', () => {
 	const originalFetch = global.fetch;
-	const updateOne = jest.fn(async () => ({ matchedCount: 1 }));
+	const updateOne = jest.fn(async (..._args: unknown[]) => ({ matchedCount: 1 }));
 	const recentOccurredAt = () => new Date();
 
 	beforeEach(() => {
@@ -95,7 +95,7 @@ describe('chargebee usage events', () => {
 	});
 
 	it('posts export usage to Chargebee when subscription is linked', async () => {
-		const fetchMock = jest.fn(async () => ({ ok: true, text: async () => '' }));
+		const fetchMock = jest.fn(async (..._args: unknown[]) => ({ ok: true, text: async () => '' }));
 		global.fetch = fetchMock as any;
 
 		const eventId = new ObjectId();
@@ -135,7 +135,7 @@ describe('chargebee usage events', () => {
 	});
 
 	it('replaces legacy truncated deduplication IDs when retrying', async () => {
-		const fetchMock = jest.fn(async () => ({ ok: true, text: async () => '' }));
+		const fetchMock = jest.fn(async (..._args: unknown[]) => ({ ok: true, text: async () => '' }));
 		global.fetch = fetchMock as any;
 		const idempotencyKey = 'upload:uploads/69174ada552dcbbf657f8/shared-prefix/file.pdf';
 
@@ -165,7 +165,7 @@ describe('chargebee usage events', () => {
 	});
 
 	it('posts upload usage to Chargebee as uploads in GB', async () => {
-		const fetchMock = jest.fn(async () => ({ ok: true, text: async () => '' }));
+		const fetchMock = jest.fn(async (..._args: unknown[]) => ({ ok: true, text: async () => '' }));
 		global.fetch = fetchMock as any;
 
 		const eventId = new ObjectId();
@@ -195,7 +195,7 @@ describe('chargebee usage events', () => {
 	});
 
 	it('sends events older than the Chargebee window with the current timestamp', async () => {
-		const fetchMock = jest.fn(async () => ({ ok: true, text: async () => '' }));
+		const fetchMock = jest.fn(async (..._args: unknown[]) => ({ ok: true, text: async () => '' }));
 		global.fetch = fetchMock as any;
 		const eventId = new ObjectId();
 		const before = Date.now();
@@ -233,7 +233,7 @@ describe('chargebee usage events', () => {
 	});
 
 	it('reuses the stored late-sync timestamp while it is inside the window', async () => {
-		const fetchMock = jest.fn(async () => ({ ok: true, text: async () => '' }));
+		const fetchMock = jest.fn(async (..._args: unknown[]) => ({ ok: true, text: async () => '' }));
 		global.fetch = fetchMock as any;
 		const usageTimestamp = new Date(Date.now() - 60 * 60 * 1000);
 
@@ -298,7 +298,7 @@ describe('chargebee usage events', () => {
 	});
 
 	it('requeues pending_link usage events to pending for a workspace', async () => {
-		const updateMany = jest.fn(async () => ({ modifiedCount: 3 }));
+		const updateMany = jest.fn(async (..._args: unknown[]) => ({ modifiedCount: 3 }));
 		dbModule.getDb.mockResolvedValue({
 			collection: () => ({ updateMany }),
 		});
@@ -329,7 +329,7 @@ describe('chargebee usage events', () => {
 	});
 
 	it('ingestUploadUsageEvent sends uploads property', async () => {
-		const fetchMock = jest.fn(async () => ({ ok: true, text: async () => '' }));
+		const fetchMock = jest.fn(async (..._args: unknown[]) => ({ ok: true, text: async () => '' }));
 		global.fetch = fetchMock as any;
 
 		await ingestUploadUsageEvent({

@@ -25,8 +25,8 @@
   - `npm --prefix src run lint` and `npm --prefix src run type-check`
   - The lint glob does not cover `src/scripts/`, so lint new scripts explicitly (`npm --prefix src exec -- eslint src/scripts/<file>.ts`).
 - Deploy to the dev stack (`uprevit-test`) before browser testing, because the local UI calls the dev API:
-  - `AWS_PROFILE=uprevit-amit npm run dev:infra` when `template.yaml` changes (new functions, routes, permissions); `npm run dev` for code-only changes.
-  - If the SSO token has expired, run `aws sso login --profile uprevit-amit` and let the user approve it.
+  - `AWS_PROFILE=<your-aws-profile> npm run dev:infra` when `template.yaml` changes (new functions, routes, permissions); `npm run dev` for code-only changes.
+  - If the SSO token has expired, run `aws sso login --profile <your-aws-profile>` and let the user approve it.
   - `sam sync` asks for a Y/n confirmation; answer yes only for the dev stack.
 - Data migration scripts go in `src/scripts/` with an npm script in `src/package.json`, must be safe to run twice, and must support `--dry-run`:
   - Use `MONGODB_URI` / `DB_NAME` from `.sam-local-env.json` and confirm `DB_NAME` is the dev database (`uprevit-test`) before running.

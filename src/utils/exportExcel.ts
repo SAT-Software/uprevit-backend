@@ -15,15 +15,7 @@ import {
 	type WorkbookTabTarget,
 } from "./productExportAssets";
 
-require("core-js/modules/es.promise");
-require("core-js/modules/es.string.includes");
-require("core-js/modules/es.object.assign");
-require("core-js/modules/es.object.keys");
-require("core-js/modules/es.symbol");
-require("core-js/modules/es.symbol.async-iterator");
-require("regenerator-runtime/runtime");
-
-const ExcelJS = require("exceljs/dist/es5");
+const ExcelJS = require("exceljs");
 
 const IMAGE_FETCH_CONCURRENCY = 5;
 const applyWorkbookSizing = (sheet: Worksheet, data?: { rowHeights?: Record<number, number>; columnWidths?: Record<number, number> }): void => {

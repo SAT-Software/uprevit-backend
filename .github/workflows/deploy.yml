@@ -12,18 +12,22 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   # Linting job - runs first and blocks deployment if code quality issues found
   lint:
     name: Lint Code
     runs-on: blacksmith-2vcpu-ubuntu-2404
-    
+    timeout-minutes: 15
+
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: 'npm'
@@ -58,12 +62,36 @@ jobs:
           node --check cognito/custom-message/index.mjs
           node -e "JSON.parse(require('fs').readFileSync('cognito/branding/settings.json', 'utf8'))"
 
-  # Deploy job - only runs after linting passes
+  sam-validate:
+    name: Validate SAM Template
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+
+      - name: Install AWS SAM CLI
+        run: pip install "aws-sam-cli==1.175.0"
+
+      - name: Validate SAM template
+        run: sam validate --template template.yaml --region us-east-1
+
+  # Deploy job - only runs after linting and SAM validation pass
   deploy:
     name: Deploy to AWS
     runs-on: blacksmith-8vcpu-ubuntu-2404
-    needs: lint
+    needs: [lint, sam-validate]
     if: github.event_name != 'pull_request'
+    timeout-minutes: 30
+    concurrency:
+      group: deploy-${{ github.ref }}
+      cancel-in-progress: false
     environment: ${{ github.ref == 'refs/heads/main' && 'prod' || github.ref == 'refs/heads/demo' && 'demo' || github.ref == 'refs/heads/develop' && 'develop' || 'stage' }}
     env:
       AWS_REGION: us-east-1
@@ -112,17 +140,17 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           # PASTE THE ARN OF THE ROLE YOU CREATED IN AWS HERE
           role-to-assume: arn:aws:iam::940900040930:role/GitHubActionsSamDeployRole
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: 'npm'
@@ -133,12 +161,12 @@ jobs:
         run: npm ci --omit=dev
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
 
       - name: Install AWS SAM CLI
-        run: pip install aws-sam-cli
+        run: pip install "aws-sam-cli==1.175.0"
 
       - name: Validate deploy configuration
         run: |

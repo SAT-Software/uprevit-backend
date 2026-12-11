@@ -433,7 +433,7 @@ describe('metric enforcement', () => {
 	});
 
 	it('reserves invites atomically against the daily workspace cap', async () => {
-		const updateOne = jest.fn(async () => ({}))
+		const updateOne = jest.fn(async (..._args: unknown[]) => ({}))
 			.mockResolvedValueOnce({})
 			.mockRejectedValueOnce({ code: 11000 })
 			.mockRejectedValueOnce({ code: 11000 })
@@ -460,7 +460,7 @@ describe('metric enforcement', () => {
 	});
 
 	it('releases unused invite slots on the day they were reserved', async () => {
-		const updateOne = jest.fn(async () => ({}));
+		const updateOne = jest.fn(async (..._args: unknown[]) => ({}));
 		dbModule.getDb.mockResolvedValue({ collection: jest.fn(() => ({ updateOne })) });
 		const reservedAt = new Date('2026-11-16T23:59:59.000Z');
 
@@ -475,7 +475,7 @@ describe('metric enforcement', () => {
 	});
 
 	it('reserves and releases invites on the same counter day', async () => {
-		const updateOne = jest.fn(async () => ({}));
+		const updateOne = jest.fn(async (..._args: unknown[]) => ({}));
 		dbModule.getDb.mockResolvedValue({
 			collection: jest.fn((name: string) => (name === 'workspaces'
 				? { findOne: jest.fn(async () => ({ _id: workspaceId })) }

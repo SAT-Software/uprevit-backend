@@ -11,7 +11,7 @@
     "dev:infra:watch": "bash scripts/sam-infra-sync.sh --watch",
     "deploy": "sam deploy --stack-name uprevit-test --region us-east-1 --no-confirm-changeset",
     "prepare:sam-env": "node scripts/prepare-sam-env.mjs",
-    "start:local": "npm run prepare:sam-env && AWS_PROFILE=uprevit-amit sam local start-api --env-vars .sam-local-env.json",
+    "start:local": "npm run prepare:sam-env && sam local start-api --env-vars .sam-local-env.json",
     "bootstrap:platform-admin": "npm --prefix src run bootstrap:platform-admin --",
     "cognito:sync-branding": "node scripts/sync-cognito-branding.mjs",
     "cognito:sync-emails": "node scripts/sync-cognito-custom-message.mjs"
