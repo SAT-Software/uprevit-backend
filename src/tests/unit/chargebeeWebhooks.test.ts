@@ -205,7 +205,8 @@ describe('chargebee webhooks mirror', () => {
 	});
 
 	it('handles legacy billing accounts without sso field', () => {
-		const { sso: _sso, ...legacyAccount } = baseAccount;
+		const legacyAccount: Partial<typeof baseAccount> = { ...baseAccount };
+		delete legacyAccount.sso;
 
 		const update = buildChargebeeMirrorUpdate(legacyAccount as BillingAccount & { _id: ObjectId }, {
 			id: 'sub_123',

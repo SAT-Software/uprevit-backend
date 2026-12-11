@@ -141,12 +141,11 @@ const setupDualHatOperator = (getCollection: (name: string) => CollectionMocks[s
 };
 
 describe('platformAdmin', () => {
-	let collections: CollectionMocks;
 	let getCollection: (name: string) => CollectionMocks[string];
 
 	beforeEach(() => {
 		jest.clearAllMocks();
-		({ collections, getCollection } = createDb());
+		({ getCollection } = createDb());
 		setupDualHatOperator(getCollection);
 	});
 

@@ -989,8 +989,6 @@ describe('billing summaries', () => {
 
 	it('aggregates events by occurredAt when stored billing period differs from current term', async () => {
 		const { aggregateUsageForPeriod } = require('../../utils/billing/usageRecording');
-		const stalePeriodStart = new Date('2025-01-01T00:00:00.000Z');
-		const stalePeriodEnd = new Date('2025-12-31T23:59:59.999Z');
 
 		const usageAggregate = jest.fn((_pipeline: unknown[]) => ({
 			toArray: jest.fn(async () => [

@@ -1,4 +1,3 @@
-/* eslint-disable require-jsdoc */
 import { execFileSync } from 'child_process';
 import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
 import { MongoClient, ServerApiVersion } from 'mongodb';
