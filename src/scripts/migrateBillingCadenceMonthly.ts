@@ -35,8 +35,11 @@ const main = async () => {
 			updatedAccounts += result.modifiedCount;
 		}
 
+		// Clear stale annual Chargebee term bounds so resolveUsagePeriod uses the monthly window
+		// until Chargebee syncs a monthly subscription.
 		const mirrorResult = await collection.updateMany(mirrorFilter, {
 			$set: { 'chargebee.billingCadence': 'monthly', updatedAt: now },
+			$unset: { 'chargebee.currentTermStart': '', 'chargebee.currentTermEnd': '' },
 		});
 		console.log(`Updated accounts: ${updatedAccounts}, Chargebee mirrors: ${mirrorResult.modifiedCount}`);
 	}
