@@ -1,12 +1,4 @@
-require('core-js/modules/es.promise');
-require('core-js/modules/es.string.includes');
-require('core-js/modules/es.object.assign');
-require('core-js/modules/es.object.keys');
-require('core-js/modules/es.symbol');
-require('core-js/modules/es.symbol.async-iterator');
-require('regenerator-runtime/runtime');
-
-const ExcelJS = require('exceljs/dist/es5');
+const ExcelJS = require('exceljs');
 import { logError } from '../logger';
 import { PRODUCT_TABS } from '../productTabs';
 import { EXPORT_TONES, ExportTone, PRODUCT_STATUSES, ReportExportContext, describeReportFilters, formatExportTimestamp, statusLabel, statusTone } from '../exportFormatting';
