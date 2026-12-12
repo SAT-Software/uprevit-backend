@@ -56,7 +56,7 @@
 		"eslint-config-google": "^0.14.0",
 		"eslint-config-prettier": "^10.2.0",
 		"jest": "^30.5.2",
-		"mongodb-connection-string-url": "^3.0.2",
+		"mongodb-connection-string-url": "^7.0.3",
 		"prettier": "^3.10.2",
 		"ts-jest": "^29.4.15",
 		"ts-node": "^10.9.1",
