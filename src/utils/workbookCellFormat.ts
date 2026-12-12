@@ -45,7 +45,16 @@ export const formatWorkbookExportValue = (value: unknown, format?: WorkbookCellF
 	return number.toFixed(places);
 };
 
-export const applyWorkbookCellFormats = (sheet: Worksheet, formats: Record<string, WorkbookCellFormat> = {}): void => {
+export interface WorkbookRawCellMeta {
+	value: string;
+	date1904?: boolean;
+}
+
+export const applyWorkbookCellFormats = (
+	sheet: Worksheet,
+	formats: Record<string, WorkbookCellFormat> = {},
+	rawMeta?: Record<string, WorkbookRawCellMeta>,
+): void => {
 	const color = (value?: string) => typeof value === "string" && /^#[a-f\d]{6}$/i.test(value) ? "FF" + value.slice(1).toUpperCase() : undefined;
 	for (const [key, format] of Object.entries(formats)) {
 		const [row, col] = key.split(",").map(Number);
@@ -69,14 +78,18 @@ export const applyWorkbookCellFormats = (sheet: Worksheet, formats: Record<strin
 		if (serial !== undefined) {
 			cell.value = serial + (format.date1904 ? 1462 : 0);
 			cell.numFmt = format.dateFormat!;
-			cell.note = { texts: [{ text: "uprevit:raw:" + raw }, ...(format.date1904 ? [{ text: "\nuprevit:date1904" }] : [])] };
+			if (rawMeta) {
+				rawMeta[cell.address] = { value: raw, ...(format.date1904 ? { date1904: true } : {}) };
+			}
 			continue;
 		}
 		if (typeof format.decimalPlaces === "number" && Number.isInteger(format.decimalPlaces) && format.decimalPlaces >= 0 && format.decimalPlaces <= 10) {
 			cell.numFmt = `0${format.decimalPlaces ? "." + "0".repeat(format.decimalPlaces) : ""}`;
 			if (/^[+-]?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw) && Math.abs(Number(raw)) < 1e15 && raw.replace(/[^0-9]/g, "").length <= 15) {
 				cell.value = Number(raw);
-				cell.note = { texts: [{ text: "uprevit:raw:" + raw }] };
+				if (rawMeta) {
+					rawMeta[cell.address] = { value: raw };
+				}
 			}
 		}
 	}

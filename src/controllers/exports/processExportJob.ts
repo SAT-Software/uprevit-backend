@@ -7,7 +7,7 @@ import type { ExportQueueMessage } from '../../types/export-job';
 import { EXPORT_LIMITS, type PersistedReportExportRequest } from '../../types/reports';
 import { buildAuditLogCsv, loadAuditLogExportRows } from '../../utils/auditLogExport';
 import { getDb } from '../../utils/db';
-import { generateProductExcelExport, generateWorkbookTabExcelExport } from '../../utils/exportExcel';
+import { generateWorkbookTabExcelExport } from '../../utils/exportExcel';
 import type { WorkbookTabTarget } from '../../utils/productExportAssets';
 import { getExportWorkspaceName } from '../../utils/exportFormatting';
 import { generateProductPDFExport, generateWorkbookTabPDFExport } from '../../utils/exportPDF';
@@ -139,7 +139,7 @@ const parseQueueMessage = (record: SQSRecord): ProcessableExportQueueMessage => 
 		throw new NonRetryableExportJobError('Invalid export queue message payload');
 	}
 
-	if (target === 'product' && (typeof targetId !== 'string' || !ObjectId.isValid(targetId))) {
+	if (isProductExportTarget(target) && (typeof targetId !== 'string' || !ObjectId.isValid(targetId))) {
 		throw new NonRetryableExportJobError('Invalid export queue message payload');
 	}
 
@@ -193,13 +193,16 @@ const generateProductArtifact = async ({
 	format: 'pdf' | 'excel';
 	target: ProductExportTarget;
 }): Promise<ExportArtifact> => {
+	if (target === 'product' && format === 'excel') {
+		throw new NonRetryableExportJobError('Full product Excel export is no longer supported');
+	}
 	const workspaceName = format === 'pdf' ? await getExportWorkspaceName(product.workspace_id) : '';
 	const rawBuffer = target === 'product'
-		? await (format === 'pdf' ? generateProductPDFExport(product, workspaceName) : generateProductExcelExport(product))
+		? await generateProductPDFExport(product, workspaceName)
 		: await (format === 'pdf' ? generateWorkbookTabPDFExport(product, target, workspaceName) : generateWorkbookTabExcelExport(product, target));
 
 	if (!rawBuffer) {
-		throw new Error('Failed to generate export file');
+		throw new NonRetryableExportJobError('Failed to generate export file');
 	}
 
 	const buffer = Buffer.isBuffer(rawBuffer) ? rawBuffer : Buffer.from(rawBuffer);
@@ -239,7 +242,7 @@ const generateReportArtifact = async ({
 		: await generateReportsExcelExport(products, context);
 
 	if (!rawBuffer) {
-		throw new Error('Failed to generate export file');
+		throw new NonRetryableExportJobError('Failed to generate export file');
 	}
 
 	const buffer = Buffer.isBuffer(rawBuffer) ? rawBuffer : Buffer.from(rawBuffer);

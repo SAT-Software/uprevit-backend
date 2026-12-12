@@ -33,13 +33,15 @@ interface ProductForExport {
 	operational_parameters?: { tab_completed?: boolean };
 }
 
+const FONT_FAMILY = 'Calibri';
 const argb = (hex: string) => `FF${hex.replace('#', '').toUpperCase()}`;
-const BORDER = { style: 'thin', color: { argb: argb('#D1D5DB') } };
+const BORDER = { style: 'thin', color: { argb: argb('#E5E5E5') } };
+const HEADER_BOTTOM = { style: 'thin', color: { argb: argb('#D4D4D4') } };
 const BORDER_ALL = { top: BORDER, left: BORDER, bottom: BORDER, right: BORDER };
-const HEADER_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb('#5B21B6') } };
-const ZEBRA_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb('#FAFAFB') } };
+const HEADER_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb('#F6F6F6') } };
+const ZEBRA_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb('#FAFAFA') } };
 const toneFill = (tone: ExportTone) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: argb(EXPORT_TONES[tone].fill) } });
-const toneFont = (tone: ExportTone) => ({ bold: true, color: { argb: argb(EXPORT_TONES[tone].text) } });
+const toneFont = (tone: ExportTone) => ({ name: FONT_FAMILY, size: 11, bold: true, color: { argb: argb(EXPORT_TONES[tone].text) } });
 
 const SECTIONS: Array<{ key: keyof ProductForExport; label: string }> = PRODUCT_TABS.map((tab) => ({ key: tab.field, label: tab.label }));
 
@@ -47,12 +49,12 @@ const isComplete = (product: ProductForExport, key: keyof ProductForExport): boo
 	Boolean((product[key] as { tab_completed?: boolean } | undefined)?.tab_completed);
 
 const styleHeaderRow = (row: any) => {
-	row.height = 30;
+	row.height = 28;
 	row.eachCell((cell: any) => {
-		cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+		cell.font = { name: FONT_FAMILY, size: 11, bold: true, color: { argb: argb('#171717') } };
 		cell.fill = HEADER_FILL;
 		cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
-		cell.border = BORDER_ALL;
+		cell.border = { ...BORDER_ALL, bottom: HEADER_BOTTOM };
 	});
 };
 
@@ -105,13 +107,13 @@ export async function generateReportsExcelExport(products: ProductForExport[], c
 		workbook.title = 'Products report';
 		workbook.created = new Date();
 
-		const summary = workbook.addWorksheet('Summary', { views: [{ showGridLines: false }], properties: { tabColor: { argb: argb('#7F22FE') } } });
+		const summary = workbook.addWorksheet('Summary', { views: [{ showGridLines: false }] });
 		summary.columns = [{ width: 28 }, { width: 18 }, { width: 28 }, { width: 8 }];
 		summary.getCell('A1').value = 'Products report';
-		summary.getCell('A1').font = { bold: true, size: 18, color: { argb: argb('#111827') } };
+		summary.getCell('A1').font = { name: FONT_FAMILY, bold: true, size: 18, color: { argb: argb('#171717') } };
 		summary.getRow(1).height = 28;
 		summary.getCell('A2').value = [context.workspaceName, formatExportTimestamp(), `${products.length} ${products.length === 1 ? 'product' : 'products'}`].filter(Boolean).join(' · ');
-		summary.getCell('A2').font = { color: { argb: argb('#6B7280') } };
+		summary.getCell('A2').font = { name: FONT_FAMILY, size: 11, color: { argb: argb('#5B5B5B') } };
 
 		const filters = describeReportFilters(context);
 		['Field', 'Condition', 'Value', 'Join'].forEach((header, index) => { summary.getCell(4, index + 1).value = header; });

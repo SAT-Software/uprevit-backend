@@ -1,7 +1,7 @@
 import fontkit from '@pdf-lib/fontkit';
 import { PDFDocument, PDFFont, PDFImage, PDFPage, RGB, degrees, rgb } from 'pdf-lib';
-import interRegular from '../assets/fonts/Inter-Regular.ttf';
-import interSemiBold from '../assets/fonts/Inter-SemiBold.ttf';
+import geistRegular from '../assets/fonts/Geist-Regular.ttf';
+import geistSemiBold from '../assets/fonts/Geist-SemiBold.ttf';
 import { EXPORT_TONES, ExportTone, ReportFilter, formatExportTimestamp } from './exportFormatting';
 import type { WorkbookCellFormat } from './workbookCellFormat';
 
@@ -25,17 +25,38 @@ const hex = (value: string): RGB => rgb(parseInt(value.slice(1, 3), 16) / 255, p
 const workbookColor = (value?: string) => (typeof value === 'string' && /^#[a-f\d]{6}$/i.test(value) ? hex(value) : undefined);
 
 const COLORS = {
-	ink: hex('#111827'),
-	body: hex('#374151'),
-	muted: hex('#6B7280'),
-	faint: hex('#9CA3AF'),
-	border: hex('#E5E7EB'),
-	zebra: hex('#FAFAFB'),
-	surface: hex('#F9FAFB'),
-	headerFill: hex('#F5F0FF'),
-	headerRule: hex('#D8C4FF'),
-	headerText: hex('#3B0764'),
-	subHeaderFill: hex('#FBF8FF'),
+	ink: hex('#171717'),
+	body: hex('#3F3F3F'),
+	muted: hex('#5B5B5B'),
+	faint: hex('#737373'),
+	border: hex('#E5E5E5'),
+	zebra: hex('#FAFAFA'),
+	surface: hex('#F6F6F6'),
+	headerFill: hex('#F6F6F6'),
+	headerRule: hex('#D4D4D4'),
+	headerText: hex('#171717'),
+	subHeaderFill: hex('#FAFAFA'),
+};
+
+const A1_LOGO = {
+	tileBg: hex('#1A1A1A'),
+	white: hex('#FFFFFF'),
+	arrowPurple: hex('#A56BFF'),
+	chevronPurple: hex('#7F22FE'),
+	wordmarkInk: hex('#171717'),
+	markU: 'M7.23 18.03V35.78C7.23 37.56 7.67 38.93 8.54 39.88C9.41 40.84 10.7 41.32 12.39 41.32C14.08 41.32 15.37 40.84 16.28 39.88C17.18 38.93 17.63 37.56 17.63 35.78V18.03H24.86V35.74C24.86 38.39 24.29 40.63 23.17 42.46C22.04 44.29 20.52 45.68 18.6 46.61C16.71 47.54 14.6 48 12.26 48C9.92 48 7.82 47.55 5.96 46.65C4.13 45.72 2.68 44.34 1.61 42.5C0.54 40.65 0 38.39 0 35.74V18.03H7.23Z',
+	markStem: 'M33.85 47.1H26.9V26.77C26.9 26.03 26.95 25.29 27.09 24.56C28.55 17.32 33.05 15.36 35.36 14.49C39.03 13.11 43.21 13.99 45.02 14.79V22.64C39.65 18.62 35.47 21.99 34.19 25.12C33.89 25.86 33.85 26.66 33.85 27.46V47.1Z',
+	markArrow: 'M35.96 32.61V40.16C47.19 43.98 52.33 35.55 53.8 29.9C54.01 29.1 54.07 28.26 54.07 27.43V9.96H57.4L50.45 0L43.81 9.96H47.13V27.38C47.13 28.25 46.99 29.11 46.61 29.89C43.76 35.71 38.7 34.03 35.96 32.61Z',
+	wordmarkPaths: [
+		'M78.4 37.98Q75.09 37.98 72.5 36.55Q69.91 35.13 68.45 32.62Q67 30.120 67 26.84V12.21H73.86V26.67Q73.86 28.24 74.39 29.35Q74.93 30.47 75.96 31.06Q76.99 31.66 78.42 31.66Q80.56 31.66 81.74 30.35Q82.93 29.05 82.93 26.67V12.21H89.8V26.84Q89.8 30.16 88.35 32.66Q86.9 35.17 84.33 36.57Q81.76 37.98 78.4 37.98Z',
+		'M107.65 37.95Q104.92 37.95 102.73 36.84Q100.54 35.73 99.23 33.79Q97.91 31.84 97.81 29.36V20.41Q97.91 17.93 99.25 15.95Q100.58 13.98 102.77 12.83Q104.96 11.69 107.65 11.69Q111.15 11.69 113.92 13.43Q116.68 15.16 118.27 18.13Q119.87 21.1 119.87 24.86Q119.87 28.58 118.27 31.54Q116.68 34.5 113.92 36.23Q111.15 37.95 107.65 37.95ZM93.63 48V12.21H100.5V18.84L99.34 24.98L100.43 31.09V48ZM106.46 31.63Q108.35 31.63 109.79 30.77Q111.23 29.9 112.05 28.36Q112.87 26.82 112.87 24.82Q112.87 22.81 112.05 21.28Q111.23 19.74 109.79 18.88Q108.35 18.01 106.48 18.01Q104.6 18.01 103.14 18.87Q101.69 19.74 100.88 21.27Q100.08 22.81 100.08 24.82Q100.08 26.82 100.88 28.36Q101.67 29.9 103.13 30.77Q104.58 31.63 106.46 31.63Z',
+		'M122.76 37.43V12.21H129.63V37.43ZM129.63 23.5 126.95 21.7Q127.45 17.09 129.69 14.39Q131.94 11.69 136.14 11.69Q138 11.69 139.45 12.3Q140.91 12.92 142.08 14.25L137.83 19.18Q137.23 18.53 136.42 18.22Q135.62 17.92 134.56 17.92Q132.37 17.92 131 19.28Q129.63 20.65 129.63 23.5Z',
+		'M154.31 37.98Q150.37 37.98 147.27 36.28Q144.17 34.58 142.38 31.59Q140.59 28.59 140.59 24.82Q140.59 21.06 142.35 18.09Q144.1 15.12 147.12 13.39Q150.15 11.66 153.87 11.66Q157.49 11.66 160.28 13.29Q163.07 14.91 164.66 17.76Q166.25 20.61 166.25 24.25Q166.25 24.91 166.17 25.62Q166.1 26.32 165.91 27.2L144.69 27.24V22.15L162.73 22.11L159.93 24.21Q159.86 21.96 159.15 20.46Q158.43 18.95 157.11 18.15Q155.78 17.36 153.84 17.36Q151.8 17.36 150.3 18.26Q148.8 19.16 147.99 20.79Q147.17 22.43 147.17 24.72Q147.17 27.01 148.04 28.7Q148.91 30.39 150.51 31.3Q152.12 32.21 154.27 32.21Q156.18 32.21 157.76 31.55Q159.33 30.89 160.48 29.58L164.5 33.63Q162.65 35.78 160.01 36.88Q157.38 37.98 154.31 37.98Z',
+		'M176.71 37.43 165.61 12.21H173.1L181.12 32.99H177.37L185.41 12.21H192.69L181.6 37.43Z',
+		'M194.23 37.43V12.21H201.1V37.43Z',
+		'M209.27 37.43V1.75H216.13V37.43ZM203.4 18.22V12.21H222.01V18.22Z',
+	],
+	chevron: 'M197.67 5.02 L201.63 8.74 L202.19 9.11 L202.83 9.3 L203.49 9.27 L204.12 9.05 L204.64 8.64 L205.02 8.09 L205.2 7.45 L205.18 6.78 L204.95 6.16 L204.54 5.63 L199.12 0.55 L198.6 0.19 L197.99 0 L197.35 0 L196.74 0.19 L196.21 0.55 L190.79 5.63 L190.38 6.16 L190.15 6.78 L190.13 7.45 L190.32 8.09 L190.69 8.64 L191.22 9.05 L191.84 9.27 L192.51 9.3 L193.15 9.11 L193.7 8.74 Z',
 };
 
 export type PdfImageAsset = { image?: PDFImage; placeholderText?: string };
@@ -63,6 +84,11 @@ type TableOptions = {
 	hideHeader?: boolean;
 	minRowHeights?: number[];
 	emptyText?: string;
+	repeatSubheading?: { label: string; caption?: string };
+};
+
+type LayoutOptions = {
+	hideFirstPageChromeTitle?: boolean;
 };
 
 const roundedRectPath = (width: number, height: number, radius: number): string => {
@@ -70,21 +96,47 @@ const roundedRectPath = (width: number, height: number, radius: number): string 
 	return `M${r} 0H${width - r}Q${width} 0 ${width} ${r}V${height - r}Q${width} ${height} ${width - r} ${height}H${r}Q0 ${height} 0 ${height - r}V${r}Q0 0 ${r} 0Z`;
 };
 
+const drawUprevitLockup = (target: PDFPage, x: number, topY: number, height: number): number => {
+	const unit = height / 28;
+	const tileSize = 25 * unit;
+	target.drawSvgPath(roundedRectPath(tileSize, tileSize, 6.2 * unit), {
+		x: x + 0.5 * unit,
+		y: topY - 1.5 * unit,
+		color: A1_LOGO.tileBg,
+	});
+	const markScale = (15.6 / 57.4) * unit;
+	const markX = x + 5.2 * unit;
+	const markY = topY - 7.7 * unit;
+	target.drawSvgPath(A1_LOGO.markU, { x: markX, y: markY, scale: markScale, color: A1_LOGO.white });
+	target.drawSvgPath(A1_LOGO.markStem, { x: markX, y: markY, scale: markScale, color: A1_LOGO.white });
+	target.drawSvgPath(A1_LOGO.markArrow, { x: markX, y: markY, scale: markScale, color: A1_LOGO.arrowPurple });
+
+	const wordScale = (67.5 / 155.01) * unit;
+	const wordX = x + 33.5 * unit - 67 * wordScale;
+	const wordY = topY - 4.8 * unit;
+	A1_LOGO.wordmarkPaths.forEach((path) => {
+		target.drawSvgPath(path, { x: wordX, y: wordY, scale: wordScale, color: A1_LOGO.wordmarkInk });
+	});
+	target.drawSvgPath(A1_LOGO.chevron, { x: wordX, y: wordY, scale: wordScale, color: A1_LOGO.chevronPurple });
+	return 104 * unit;
+};
+
 /**
- * Creates a branded landscape PDF builder with page chrome, headings, cards and wrapped tables.
+ * Creates a neutral monochrome landscape PDF builder with Geist typography, A1 brand footer, headings, cards and wrapped tables.
  * @param {string} title - Document title shown in the page header and metadata
  * @param {string} workspaceName - Workspace name shown on the left of the page header
+ * @param {LayoutOptions} options - Optional layout settings
  * @return {Promise<object>} Layout helpers and a finish function returning the PDF buffer
  */
-export async function createPdfLayout(title: string, workspaceName = '') {
+export async function createPdfLayout(title: string, workspaceName = '', options: LayoutOptions = {}) {
 	const doc = await PDFDocument.create();
 	doc.registerFontkit(fontkit);
 	doc.setTitle(title);
 	doc.setCreator('Uprevit');
 	doc.setProducer('Uprevit');
-	const regular = await doc.embedFont(interRegular, { subset: true });
-	const bold = await doc.embedFont(interSemiBold, { subset: true });
-	const glyphs = fontkit.create(Buffer.from(interRegular));
+	const regular = await doc.embedFont(geistRegular, { subset: true, features: { tnum: true } });
+	const bold = await doc.embedFont(geistSemiBold, { subset: true, features: { tnum: true } });
+	const glyphs = fontkit.create(Buffer.from(geistRegular));
 	const generatedAt = formatExportTimestamp();
 	const pages: PDFPage[] = [];
 	const widthCache = new Map<string, number>();
@@ -173,22 +225,25 @@ export async function createPdfLayout(title: string, workspaceName = '') {
 	const pill = (label: string, tone: ExportTone, x: number, top: number) => {
 		const colors = EXPORT_TONES[tone];
 		const value = clean(label);
-		roundedRect(x, top, pillWidth(value), 14, 7, { fill: hex(colors.fill) });
+		roundedRect(x, top, pillWidth(value), 14, 6, { fill: hex(colors.fill) });
 		text(value, x + 6, top - 10, { size: SMALL_SIZE, font: bold, color: hex(colors.text) });
 	};
 
-	const drawPageHeader = (target: PDFPage) => {
+	const drawPageHeader = (target: PDFPage, isFirstPage: boolean) => {
 		const baseline = PAGE_HEIGHT - MARGIN_X - CHROME_SIZE * 0.73;
-		const label = ellipsize(clean(title), regular, CHROME_SIZE, CONTENT_WIDTH / 2 - 12);
 		text(ellipsize(clean(workspaceName), bold, CHROME_SIZE, CONTENT_WIDTH / 2 - 12), MARGIN_X, baseline, { size: CHROME_SIZE, font: bold, color: COLORS.ink, target });
-		text(label, PAGE_WIDTH - MARGIN_X - measure(label, regular, CHROME_SIZE), baseline, { size: CHROME_SIZE, color: COLORS.muted, target });
+		if (!isFirstPage || !options.hideFirstPageChromeTitle) {
+			const label = ellipsize(clean(title), regular, CHROME_SIZE, CONTENT_WIDTH / 2 - 12);
+			text(label, PAGE_WIDTH - MARGIN_X - measure(label, regular, CHROME_SIZE), baseline, { size: CHROME_SIZE, color: COLORS.muted, target });
+		}
 		target.drawLine({ start: { x: MARGIN_X, y: PAGE_HEIGHT - MARGIN_X - CHROME_BAND }, end: { x: PAGE_WIDTH - MARGIN_X, y: PAGE_HEIGHT - MARGIN_X - CHROME_BAND }, thickness: 0.75, color: COLORS.border });
 	};
 
 	const newPage = () => {
 		page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+		const isFirstPage = pages.length === 0;
 		pages.push(page);
-		drawPageHeader(page);
+		drawPageHeader(page, isFirstPage);
 		y = CONTENT_TOP;
 	};
 
@@ -198,15 +253,23 @@ export async function createPdfLayout(title: string, workspaceName = '') {
 
 	newPage();
 
-	const titleBlock = ({ heading, meta = [] }: { heading: string; meta?: string[] }) => {
-		wrap(heading, bold, 20, CONTENT_WIDTH, 3).forEach((line) => {
+	const titleBlock = ({ heading, meta = [], statusPill }: { heading: string; meta?: string[]; statusPill?: { text: string; tone: ExportTone } }) => {
+		const headingLines = wrap(heading, bold, 20, statusPill ? CONTENT_WIDTH - pillWidth(statusPill.text) - 16 : CONTENT_WIDTH, 3);
+		headingLines.forEach((line, index) => {
 			text(line, MARGIN_X, y - 18, { size: 20, font: bold, color: COLORS.ink });
+			if (index === 0 && statusPill) {
+				pill(statusPill.text, statusPill.tone, MARGIN_X + measure(line, bold, 20) + 12, y - 5);
+			}
 			y -= 26;
 		});
 		y -= 2;
 		const metaText = meta.filter(Boolean).map(clean).join('   ·   ');
-		text(ellipsize(metaText, regular, 9, CONTENT_WIDTH), MARGIN_X, y - 10, { size: 9, color: COLORS.muted });
-		y -= 30;
+		if (metaText) {
+			text(ellipsize(metaText, regular, 9, CONTENT_WIDTH), MARGIN_X, y - 10, { size: 9, color: COLORS.muted });
+			y -= 24;
+		} else {
+			y -= 8;
+		}
 	};
 
 	const stats = (items: Array<{ label: string; value: string | number }>) => {
@@ -267,7 +330,7 @@ export async function createPdfLayout(title: string, workspaceName = '') {
 				text(token.join ?? '', cursor, top - 11, { size: isPlaceholder ? SMALL_SIZE + 0.5 : SMALL_SIZE, font: isPlaceholder ? regular : bold, color: COLORS.muted });
 				return;
 			}
-			roundedRect(cursor, top, token.width, chipHeight, 8, { fill: hex('#FFFFFF'), border: COLORS.border });
+			roundedRect(cursor, top, token.width, chipHeight, 6, { fill: hex('#FFFFFF'), border: COLORS.border });
 			cursor += 8;
 			token.chip.forEach((part) => {
 				text(part.value, cursor, top - 11, { size: SMALL_SIZE + 0.5, font: part.font, color: part.color });
@@ -393,7 +456,7 @@ export async function createPdfLayout(title: string, workspaceName = '') {
 			if (options.subHeader && subHeaderLayout) drawRow(options.subHeader, subHeaderLayout, 'subheader', false);
 		};
 
-		const rowCap = available - headerHeight;
+		const rowCap = available - headerHeight - (options.repeatSubheading ? 18 : 0);
 		const firstLayout = rows[0] ? layoutRow(rows[0], false, rowCap, options.minRowHeights?.[0]) : undefined;
 		ensureSpace(headerHeight + (firstLayout?.height ?? MIN_ROW_HEIGHT));
 		drawHeader();
@@ -406,6 +469,9 @@ export async function createPdfLayout(title: string, workspaceName = '') {
 			const layout = index === 0 && firstLayout ? firstLayout : layoutRow(row, false, rowCap, options.minRowHeights?.[index]);
 			if (y - layout.height < CONTENT_BOTTOM) {
 				newPage();
+				if (options.repeatSubheading) {
+					subheading(options.repeatSubheading.label, options.repeatSubheading.caption);
+				}
 				drawHeader();
 			}
 			drawRow(row, layout, 'body', index % 2 === 1);
@@ -417,8 +483,15 @@ export async function createPdfLayout(title: string, workspaceName = '') {
 		pages.forEach((target, index) => {
 			const label = `Page ${index + 1} of ${pages.length}`;
 			target.drawLine({ start: { x: MARGIN_X, y: MARGIN_X + CHROME_BAND }, end: { x: PAGE_WIDTH - MARGIN_X, y: MARGIN_X + CHROME_BAND }, thickness: 0.75, color: COLORS.border });
-			text(generatedAt, MARGIN_X, MARGIN_X, { size: CHROME_SIZE, color: COLORS.muted, target });
-			text(label, PAGE_WIDTH - MARGIN_X - measure(label, regular, CHROME_SIZE), MARGIN_X, { size: CHROME_SIZE, color: COLORS.muted, target });
+			text(generatedAt, MARGIN_X, MARGIN_X + 2, { size: CHROME_SIZE, color: COLORS.muted, target });
+			const prefix = 'Generated with';
+			const prefixWidth = measure(prefix, regular, CHROME_SIZE);
+			const logoHeight = 11.5;
+			const logoWidth = (104 / 28) * logoHeight;
+			const centerX = MARGIN_X + (CONTENT_WIDTH - (prefixWidth + 5 + logoWidth)) / 2;
+			text(prefix, centerX, MARGIN_X + 2, { size: CHROME_SIZE, color: COLORS.faint, target });
+			drawUprevitLockup(target, centerX + prefixWidth + 5, MARGIN_X + 10.5, logoHeight);
+			text(label, PAGE_WIDTH - MARGIN_X - measure(label, regular, CHROME_SIZE), MARGIN_X + 2, { size: CHROME_SIZE, color: COLORS.muted, target });
 		});
 		return Buffer.from(await doc.save());
 	};
