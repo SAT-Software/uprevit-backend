@@ -49,11 +49,14 @@ export function captureError(message: string, error: unknown, context: Record<st
 	if (!client) return;
 
 	const capture = client
-		.captureExceptionImmediate(redactError(error), toId(context.userId) ?? requestIdentity.userId, {
-			source: 'lambda',
-			message,
-			functionName: AWS_LAMBDA_FUNCTION_NAME,
-			workspaceId: toId(context.workspaceId) ?? requestIdentity.workspaceId,
+		.captureExceptionImmediate(redactError(error), {
+			distinctId: toId(context.userId) ?? requestIdentity.userId,
+			properties: {
+				source: 'lambda',
+				message,
+				functionName: AWS_LAMBDA_FUNCTION_NAME,
+				workspaceId: toId(context.workspaceId) ?? requestIdentity.workspaceId,
+			},
 		})
 		.catch(() => undefined)
 		.finally(() => pending.delete(capture));
