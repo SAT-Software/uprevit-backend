@@ -45,7 +45,7 @@
 		"exceljs": "^4.4.0",
 		"mongodb": "^7.10.0",
 		"pdf-lib": "^1.17.1",
-		"posthog-node": "^5.61.1"
+		"posthog-node": "^6.8.3"
 	},
 	"devDependencies": {
 		"@jest/globals": "^30.5.2",
