@@ -37,6 +37,11 @@ jobs:
         working-directory: src
         run: npm ci
 
+      - name: Audit production dependencies
+        if: github.event_name == 'pull_request'
+        working-directory: src
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Run ESLint
         working-directory: src
         run: |

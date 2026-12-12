@@ -62,5 +62,11 @@
 		"ts-node": "^10.9.1",
 		"typescript": "^5.9.2",
 		"typescript-eslint": "^8.75.0"
+	},
+	"overrides": {
+		"exceljs": {
+			"unzipper": "^0.12.5",
+			"uuid": "^11.1.1"
+		}
 	}
 }
