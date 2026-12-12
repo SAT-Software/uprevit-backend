@@ -29,23 +29,27 @@ jobs:
 
       - id: audit
         working-directory: src
-        run: npm audit --audit-level=high > ../audit.txt 2>&1 || echo "failed=true" >> "$GITHUB_OUTPUT"
-
-      - working-directory: src
-        run: npm outdated > ../outdated.txt 2>&1 || true
+        env:
+          NO_COLOR: '1'
+        run: |
+          npm audit --audit-level=high > ../audit.txt 2>&1 || true
+          npm outdated > ../outdated.txt 2>&1 || true
+          npm audit --json > ../audit.json || true
+          node -e 'const v = JSON.parse(require("fs").readFileSync("../audit.json", "utf8")).metadata.vulnerabilities; console.log(`count=${v.high + v.critical}`)' >> "$GITHUB_OUTPUT"
 
       - name: Report
         env:
           GH_TOKEN: ${{ github.token }}
-          FAILED: ${{ steps.audit.outputs.failed }}
+          COUNT: ${{ steps.audit.outputs.count }}
         run: |
           {
-            echo "## Audit (high and critical)"
-            echo '```'; head -c 30000 audit.txt; echo '```'
+            echo "## Audit: $COUNT high or critical"
+            echo '```'; head -n 300 audit.txt; echo; echo '```'
             echo "## Outdated packages"
-            echo '```'; head -c 30000 outdated.txt; echo '```'
+            echo '```'; head -n 300 outdated.txt; echo; echo '```'
           } > report.md
           cat report.md >> "$GITHUB_STEP_SUMMARY"
-          if [ "$FAILED" = "true" ]; then
-            gh issue create --title "Dependency audit $(date +%Y-%m): high or critical vulnerabilities" --label dependencies --body-file report.md
+          title="Dependency audit $(date +%Y-%m): high or critical vulnerabilities"
+          if [ "$COUNT" != "0" ] && [ -z "$(gh issue list --state open --label dependencies --search "\"$title\" in:title" --json number -q '.[].number')" ]; then
+            gh issue create --title "$title" --label dependencies --body-file report.md
           fi
