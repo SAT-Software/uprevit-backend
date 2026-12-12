@@ -1,0 +1,51 @@
+name: Dependency audit
+
+on:
+  schedule:
+    - cron: '0 6 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  audit:
+    name: Audit
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: src/package-lock.json
+
+      - name: Install dependencies
+        working-directory: src
+        run: npm ci
+
+      - id: audit
+        working-directory: src
+        run: npm audit --audit-level=high > ../audit.txt 2>&1 || echo "failed=true" >> "$GITHUB_OUTPUT"
+
+      - working-directory: src
+        run: npm outdated > ../outdated.txt 2>&1 || true
+
+      - name: Report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAILED: ${{ steps.audit.outputs.failed }}
+        run: |
+          {
+            echo "## Audit (high and critical)"
+            echo '```'; head -c 30000 audit.txt; echo '```'
+            echo "## Outdated packages"
+            echo '```'; head -c 30000 outdated.txt; echo '```'
+          } > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "$FAILED" = "true" ]; then
+            gh issue create --title "Dependency audit $(date +%Y-%m): high or critical vulnerabilities" --label dependencies --body-file report.md
+          fi
