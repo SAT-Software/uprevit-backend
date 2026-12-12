@@ -191,7 +191,8 @@ function collectDiffs(current, desired) {
 function writeSnapshot(targetName, client) {
 	fs.mkdirSync(snapshotDir, { recursive: true });
 	const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-	const filePath = path.join(snapshotDir, `${targetName}-${stamp}.json`);
+	const safeTargetName = targetName.replace(/[^a-zA-Z0-9._-]+/g, '-');
+	const filePath = path.join(snapshotDir, `${safeTargetName}-${stamp}.json`);
 	fs.writeFileSync(filePath, `${JSON.stringify({ UserPoolClient: client }, null, 2)}\n`, { mode: 0o600 });
 	return filePath;
 }
