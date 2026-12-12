@@ -14,6 +14,7 @@
     "start:local": "npm run prepare:sam-env && sam local start-api --env-vars .sam-local-env.json",
     "bootstrap:platform-admin": "npm --prefix src run bootstrap:platform-admin --",
     "cognito:sync-branding": "node scripts/sync-cognito-branding.mjs",
-    "cognito:sync-emails": "node scripts/sync-cognito-custom-message.mjs"
+    "cognito:sync-emails": "node scripts/sync-cognito-custom-message.mjs",
+    "cognito:sync-refresh-rotation": "node scripts/sync-cognito-refresh-rotation.mjs"
   }
 }
