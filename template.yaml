@@ -71,10 +71,6 @@ Parameters:
     NoEcho: true
     Description: "Basic auth password for Chargebee webhooks"
     Default: ""
-  ChargebeeSeatAddonItemPriceId:
-    Type: String
-    Description: "Legacy Chargebee seat add-on item price ID(s); comma-separated or use monthly params"
-    Default: ""
   ChargebeeSeatAddonItemPriceIdMonthly:
     Type: String
     Description: "Chargebee item price ID for the monthly seat add-on"
@@ -82,10 +78,6 @@ Parameters:
   ChargebeeApproverSeatAddonItemPriceIdMonthly:
     Type: String
     Description: "Chargebee item price ID for the monthly Approver seat add-on"
-    Default: ""
-  ChargebeeSsoAddonItemPriceId:
-    Type: String
-    Description: "Legacy Chargebee SSO add-on item price ID(s); comma-separated or use monthly params"
     Default: ""
   ChargebeeSsoAddonItemPriceIdMonthly:
     Type: String
@@ -739,10 +731,8 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
       Policies:
         - Statement:
@@ -792,10 +782,8 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
       Policies:
         - Statement:
@@ -829,10 +817,8 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
       Policies:
         - Statement:
@@ -863,10 +849,8 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
       Policies:
         - Statement:
@@ -2552,10 +2536,8 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
       Events:
         PlatformAdminGetWorkspaceDetail:
@@ -2636,10 +2618,8 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
       Events:
         BillingGetSummary:
@@ -2673,10 +2653,8 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
       Events:
         BillingGetChargebee:
@@ -2734,10 +2712,8 @@ Resources:
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
           CHARGEBEE_WEBHOOK_USERNAME: !Ref ChargebeeWebhookUsername
           CHARGEBEE_WEBHOOK_PASSWORD: !Ref ChargebeeWebhookPassword
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
       Events:
         ChargebeeWebhook:
@@ -2759,10 +2735,8 @@ Resources:
           BETTER_STACK_HEARTBEAT_URL: !Ref BetterStackHeartbeatUrl
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
       Events:
         BillingRetryUsageEventSyncSchedule:
@@ -2836,10 +2810,8 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
       Events:
         PlatformAdminGetBillingAccount:
@@ -2873,10 +2845,8 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
       Events:
         PlatformAdminCreateBillingAccount:
@@ -2983,10 +2953,8 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
       Events:
         PlatformAdminLinkChargebeeSubscription:
@@ -3006,10 +2974,8 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
       Events:
         PlatformAdminGetBillingChargebee:
@@ -3047,10 +3013,8 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
       Events:
         PlatformAdminRecordInvoicePayment:

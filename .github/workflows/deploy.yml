@@ -105,10 +105,8 @@ jobs:
       EXPORT_JOB_QUEUE_URL: ${{ vars.EXPORT_JOB_QUEUE_URL }}
       CHARGEBEE_SITE: ${{ vars.CHARGEBEE_SITE }}
       CHARGEBEE_WEBHOOK_USERNAME: ${{ vars.CHARGEBEE_WEBHOOK_USERNAME }}
-      CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: ${{ vars.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID }}
       CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: ${{ vars.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY }}
       CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: ${{ vars.CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY }}
-      CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: ${{ vars.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID }}
       CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: ${{ vars.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY }}
       DOCUMENTATION_CLOUDFRONT_DOMAIN: ${{ vars.DOCUMENTATION_CLOUDFRONT_DOMAIN }}
       DOCUMENTATION_CLOUDFRONT_KEY_PAIR_ID: ${{ vars.DOCUMENTATION_CLOUDFRONT_KEY_PAIR_ID }}
@@ -216,10 +214,8 @@ jobs:
               "ChargebeeApiKey": os.environ.get("CHARGEBEE_API_KEY", ""),
               "ChargebeeWebhookUsername": os.environ.get("CHARGEBEE_WEBHOOK_USERNAME", ""),
               "ChargebeeWebhookPassword": os.environ.get("CHARGEBEE_WEBHOOK_PASSWORD", ""),
-              "ChargebeeSeatAddonItemPriceId": os.environ.get("CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID", ""),
               "ChargebeeSeatAddonItemPriceIdMonthly": os.environ.get("CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY", ""),
               "ChargebeeApproverSeatAddonItemPriceIdMonthly": os.environ.get("CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY", ""),
-              "ChargebeeSsoAddonItemPriceId": os.environ.get("CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID", ""),
               "ChargebeeSsoAddonItemPriceIdMonthly": os.environ.get("CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY", ""),
               "SesFromAddress": os.environ.get("SES_FROM_ADDRESS", ""),
               "AppBaseUrl": os.environ.get("APP_BASE_URL", ""),

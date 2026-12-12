@@ -9,9 +9,7 @@ import {
 } from '../../utils/billing/chargebeeBillingDetail';
 
 const clearAddonEnv = () => {
-	delete process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID;
 	delete process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY;
-	delete process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID;
 	delete process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY;
 };
 
@@ -50,9 +48,7 @@ describe('chargebeeBillingDetail', () => {
 
 	beforeEach(() => {
 		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY = 'seat-addon-monthly';
-		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID = 'User-Seats-USD-Monthly';
 		process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY = 'sso-addon-monthly';
-		process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID = 'sso-addon-legacy';
 	});
 
 	afterEach(() => {
@@ -133,7 +129,7 @@ describe('chargebeeBillingDetail', () => {
 		expect(serialized.sso.enabled).toBe(true);
 	});
 
-	it('mirrors seat quantity from configured legacy item price ID on live reads', () => {
+	it('mirrors seat quantity from configured monthly item price ID on live reads', () => {
 		const serialized = applyLiveChargebeeToSerializedAccount(baseAccount, {
 			id: 'sub_123',
 			customer_id: 'cust_123',
@@ -144,16 +140,15 @@ describe('chargebeeBillingDetail', () => {
 			current_term_end: 1_702_592_000,
 			subscription_items: [
 				{ item_price_id: 'uprevit-platform-USD-Monthly', item_type: 'plan', quantity: 1 },
-				{ item_price_id: 'User-Seats-USD-Monthly', item_type: 'addon', quantity: 5 },
+				{ item_price_id: 'seat-addon-monthly', item_type: 'addon', quantity: 8 },
 			],
 		});
 
-		expect(serialized.usageLimits.seats).toBe(5);
+		expect(serialized.usageLimits.seats).toBe(8);
 	});
 
 	it('keeps fallback seats when configured IDs do not match subscription items', () => {
 		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY = 'wrong-seat-addon-id';
-		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID = 'also-wrong';
 
 		const serialized = applyLiveChargebeeToSerializedAccount(baseAccount, {
 			id: 'sub_123',

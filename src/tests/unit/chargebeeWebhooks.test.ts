@@ -34,9 +34,7 @@ const mockListChargebeeInvoicesForCustomer = listChargebeeInvoicesForCustomer as
 >;
 
 const clearAddonEnv = () => {
-	delete process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID;
 	delete process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY;
-	delete process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID;
 	delete process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY;
 };
 
@@ -66,9 +64,7 @@ describe('chargebee webhooks mirror', () => {
 
 	beforeEach(() => {
 		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY = 'seat-addon-monthly';
-		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID = 'User-Seats-USD-Monthly';
 		process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY = 'sso-addon-monthly';
-		process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID = 'sso-addon-legacy';
 	});
 
 	afterEach(() => {
@@ -100,23 +96,8 @@ describe('chargebee webhooks mirror', () => {
 		expect(update.billingCadence).toBe('monthly');
 	});
 
-	it('resolves seats from configured legacy item price ID', () => {
-		const update = buildChargebeeMirrorUpdate(baseAccount, {
-			id: 'sub_123',
-			customer_id: 'cust_123',
-			status: 'active',
-			subscription_items: [
-				{ item_price_id: 'uprevit-platform-USD-Monthly', item_type: 'plan', quantity: 1 },
-				{ item_price_id: 'User-Seats-USD-Monthly', item_type: 'addon', quantity: 5 },
-			],
-		});
-
-		expect(update.limits?.seats).toBe(5);
-	});
-
 	it('keeps fallback seats when configured IDs do not match subscription items', () => {
 		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY = 'wrong-seat-addon-id';
-		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID = 'also-wrong';
 
 		const update = buildChargebeeMirrorUpdate(baseAccount, {
 			id: 'sub_123',
@@ -160,21 +141,6 @@ describe('chargebee webhooks mirror', () => {
 		});
 
 		expect(update.limits?.seats).toBe(5);
-	});
-
-	it('matches SSO addon from legacy configured item price ID', () => {
-		const update = buildChargebeeMirrorUpdate(baseAccount, {
-			id: 'sub_123',
-			customer_id: 'cust_123',
-			status: 'active',
-			subscription_items: [
-				{ item_price_id: 'platform-monthly', item_type: 'plan', quantity: 1 },
-				{ item_price_id: 'sso-addon-legacy', item_type: 'addon', quantity: 1 },
-			],
-		});
-
-		expect(update.limits?.ssoAllowed).toBe(true);
-		expect(update.sso?.enabled).toBe(true);
 	});
 
 	it('keeps the stored past due flag when no invoice state is given', () => {
