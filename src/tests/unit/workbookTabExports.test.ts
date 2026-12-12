@@ -32,16 +32,33 @@ const product = {
 const sheetValues = async (buffer: Buffer) => {
 	const loaded = new ExcelJS.Workbook();
 	await loaded.xlsx.load(buffer);
+	const visibleSheets = loaded.worksheets.filter((sheet: any) => sheet.state !== 'veryHidden');
+	const metaSheet = loaded.getWorksheet('_uprevit_meta');
 	const values: string[] = [];
-	loaded.worksheets.forEach((sheet: any) => sheet.eachRow((row: any) => row.eachCell((cell: any) => values.push(String(cell.value)))));
-	return { names: loaded.worksheets.map((sheet: any) => sheet.name), values };
+	const notes: unknown[] = [];
+	visibleSheets.forEach((sheet: any) =>
+		sheet.eachRow((row: any) =>
+			row.eachCell((cell: any) => {
+				values.push(String(cell.value));
+				if (cell.note) notes.push(cell.note);
+			}),
+		),
+	);
+	return {
+		names: visibleSheets.map((sheet: any) => sheet.name),
+		metaState: metaSheet?.state,
+		notes,
+		values,
+	};
 };
 
 describe('workbook tab exports', () => {
-	it('exports the specifications tab as one sheet', async () => {
-		const { names, values } = await sheetValues(await generateWorkbookTabExcelExport(product, 'product_specifications'));
+	it('exports the specifications tab as one sheet with veryHidden metadata and no visible cell notes', async () => {
+		const { names, values, metaState, notes } = await sheetValues(await generateWorkbookTabExcelExport(product, 'product_specifications'));
 
 		expect(names).toEqual(['Product Specifications']);
+		expect(metaState).toBe('veryHidden');
+		expect(notes).toEqual([]);
 		expect(values).toContain('value-one');
 	});
 

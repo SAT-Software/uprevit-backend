@@ -2412,36 +2412,6 @@ Resources:
     Metadata:
       BuildMethod: makefile
 
-  ReportsExportPDFFunction:
-    Type: AWS::Serverless::Function
-    Properties:
-      CodeUri: src/
-      Handler: controllers/reports/reportsExportPDF.lambdaHandler
-      Timeout: 300
-      Events:
-        ReportsExportPDF:
-          Type: Api
-          Properties:
-            Path: /reports/export/pdf
-            Method: post
-    Metadata:
-      BuildMethod: makefile
-
-  ReportsExportExcelFunction:
-    Type: AWS::Serverless::Function
-    Properties:
-      CodeUri: src/
-      Handler: controllers/reports/reportsExportExcel.lambdaHandler
-      Timeout: 300
-      Events:
-        ReportsExportExcel:
-          Type: Api
-          Properties:
-            Path: /reports/export/excel
-            Method: post
-    Metadata:
-      BuildMethod: makefile
-
   GetSavedQueriesFunction:
     Type: AWS::Serverless::Function
     Properties:
