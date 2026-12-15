@@ -32,6 +32,8 @@ export type AuditLogV2 = {
 		type: AuditEntityType;
 		id: string;
 	};
+	departmentId?: ObjectId;
+	projectId?: ObjectId;
 	action: AuditAction;
 	eventKey: string;
 	summary: string;

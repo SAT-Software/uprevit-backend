@@ -9,6 +9,8 @@ import {
 	type AuditScopeType,
 	type AuditVisibility,
 } from '../models/auditLogV2';
+import type { Product } from '../models/product';
+import type { Project } from '../models/project';
 import type { User } from '../models/user';
 import { getDb } from './db';
 import { buildAuditEventSummary } from './auditEventCatalog';
@@ -126,6 +128,36 @@ const resolveActorProfile = async ({
 		return profile;
 	} catch {
 		return { email: fallbackEmail };
+	}
+};
+
+const resolveProductPlacement = async (
+	db: Db,
+	workspaceId: string,
+	productId: string,
+	session?: ClientSession,
+): Promise<Pick<AuditLogV2, 'departmentId' | 'projectId'>> => {
+	if (!ObjectId.isValid(productId)) return {};
+
+	try {
+		const workspaceObjectId = new ObjectId(workspaceId);
+		const product = await db.collection<Product>('products').findOne(
+			{ _id: new ObjectId(productId), workspace_id: workspaceObjectId },
+			{ projection: { department_id: 1, project_id: 1 }, session },
+		);
+		if (!product?.project_id) return {};
+
+		const project = await db.collection<Project>('projects').findOne(
+			{ _id: product.project_id, workspace_id: workspaceObjectId },
+			{ projection: { department_id: 1 }, session },
+		);
+		const departmentId = project?.department_id ?? product.department_id;
+
+		return { projectId: product.project_id, ...(departmentId && { departmentId }) };
+	} catch (error) {
+		if (session) throw error;
+		logError('Failed to resolve audit event product placement', error, { workspaceId, productId });
+		return {};
 	}
 };
 
@@ -247,11 +279,16 @@ export const recordAuditEvent = async (input: RecordAuditEventInput) => {
 			meta: input.meta,
 		});
 
+		const placement = input.scope.type === 'product'
+			? await resolveProductPlacement(db, input.workspaceId, input.scope.id, input.session)
+			: {};
+
 		const payload: AuditLogV2 = {
 			schemaVersion: 2,
 			workspaceId: new ObjectId(input.workspaceId),
 			scope: input.scope,
 			entity: input.entity,
+			...placement,
 			action: input.action,
 			eventKey: input.eventKey,
 			summary,
