@@ -3,39 +3,42 @@ import { logError, logInfo } from './logger';
 
 const { MONGODB_URI, DB_NAME } = process.env;
 
-/** Cached database connection instance */
-let cachedDb: Db | null = null;
-let cachedClient: MongoClient | null = null;
+let dbPromise: Promise<Db> | null = null;
 
-/**
- * Gets a MongoDB database connection.
- * Uses connection pooling and caches the connection across Lambda invocations.
- * @return {Promise<Db>} MongoDB database instance
- * @throws {Error} If MONGODB_URI environment variable is not set or connection fails
- */
-export const getDb = async (): Promise<Db> => {
+const connect = async (): Promise<Db> => {
 	try {
-		if (cachedDb) return cachedDb;
-
 		if (!MONGODB_URI) {
 			throw new Error('MONGODB_URI environment variable is not set');
 		}
 
-		const client = new MongoClient(MONGODB_URI, {
+		const db = new MongoClient(MONGODB_URI, {
 			serverApi: { version: ServerApiVersion.v1 },
 			maxPoolSize: 10,
 			maxIdleTimeMS: 60_000,
-		});
+		}).db(DB_NAME);
 
-		await client.connect();
-		cachedClient = client;
-		cachedDb = client.db(DB_NAME);
+		await db.client.connect();
 		logInfo('MongoDB connection established', { dbName: DB_NAME });
-		return cachedDb;
+		return db;
 	} catch (err) {
 		logError('MongoDB connection failed', err, { dbName: DB_NAME });
 		throw err;
 	}
+};
+
+/**
+ * Gets a MongoDB database connection.
+ * Caches the connection across Lambda invocations and shares an in-progress connect between callers;
+ * a failed connect is cleared so the next call retries.
+ * @return {Promise<Db>} MongoDB database instance
+ * @throws {Error} If MONGODB_URI environment variable is not set or connection fails
+ */
+export const getDb = (): Promise<Db> => {
+	dbPromise ??= connect().catch((err) => {
+		dbPromise = null;
+		throw err;
+	});
+	return dbPromise;
 };
 
 /**
@@ -45,7 +48,7 @@ export const getDb = async (): Promise<Db> => {
  */
 export const withTransaction = async <T>(fn: (db: Db, session: ClientSession) => Promise<T>): Promise<T> => {
 	const db = await getDb();
-	const session = cachedClient!.startSession();
+	const session = db.client.startSession();
 	try {
 		return await session.withTransaction(() => fn(db, session));
 	} finally {
