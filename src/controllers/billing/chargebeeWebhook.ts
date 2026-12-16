@@ -11,6 +11,7 @@ import {
 import type { ChargebeeSubscription } from '../../utils/billing/chargebeeClient';
 import {
 	applyChargebeeSubscriptionMirror,
+	syncContractEndFromChargebee,
 	asChargebeeId,
 	claimChargebeeWebhook,
 	completeChargebeeWebhookClaim,
@@ -71,6 +72,8 @@ const SUBSCRIPTION_MIRROR_EVENT_TYPES = [
 	'subscription_activated',
 	'subscription_reactivated',
 	'subscription_cancelled',
+	'subscription_cancellation_scheduled',
+	'subscription_scheduled_cancellation_removed',
 	'subscription_deleted',
 ] as const;
 
@@ -153,6 +156,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 
 			const resolvedSubscription = await resolveChargebeeSubscriptionForMirror(account, subscription);
 			await applyChargebeeSubscriptionMirror({ account, subscription: resolvedSubscription });
+			await syncContractEndFromChargebee(account.workspaceId, resolvedSubscription);
 			await requeuePendingLinkUsageEventsForWorkspace(account.workspaceId);
 		}
 

@@ -5,6 +5,7 @@ import {
 	type BillingAccountStatus,
 	type BillingCadence,
 } from '../../models/billing';
+import type { Workspace } from '../../models/workspace';
 import { getDb } from '../db';
 import { logError } from '../logger';
 import {
@@ -276,6 +277,23 @@ export const applyChargebeeSubscriptionMirror = async ({
 	});
 
 	return updated as BillingAccount & { _id: ObjectId };
+};
+
+export const syncContractEndFromChargebee = async (
+	workspaceId: ObjectId,
+	subscription: ChargebeeSubscription,
+): Promise<void> => {
+	const endedAt = ['cancelled', 'non_renewing'].includes(subscription.status)
+		? unixToDate(subscription.cancelled_at ?? subscription.current_term_end)
+		: undefined;
+	const workspaces = (await getDb()).collection<Workspace>('workspaces');
+	const workspace = await workspaces.findOne({ _id: workspaceId, deletionJobId: { $exists: false } });
+	if (!workspace || workspace.endedAt?.getTime() === endedAt?.getTime()) return;
+	if (!endedAt && workspace.contractEndSource !== 'chargebee') return;
+	const changed = { contractUpdatedAt: new Date(), 'offboarding.revision': new ObjectId() };
+	await workspaces.updateOne({ _id: workspaceId, deletionJobId: { $exists: false } }, endedAt
+		? { $set: { endedAt, contractEndSource: 'chargebee', ...changed }, $unset: { 'offboarding.earlyRequest': '' } }
+		: { $set: changed, $unset: { endedAt: '', contractEndSource: '', 'offboarding.earlyRequest': '' } });
 };
 
 export const syncPastDueFromChargebee = async (subscriptionId: string): Promise<boolean> => {

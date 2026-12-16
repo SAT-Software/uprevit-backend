@@ -33,6 +33,7 @@ export type Workspace = {
 	};
 	deletionJobId?: ObjectId;
 	contractUpdatedAt?: Date;
+	contractEndSource?: 'chargebee';
 	memberListIncludeInactive?: boolean;
 	workflowPrefix?: string;
 	defaultWorkflowCompletionMode?: WorkflowCompletionMode;

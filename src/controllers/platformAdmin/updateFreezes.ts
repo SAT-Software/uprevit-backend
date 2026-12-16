@@ -82,6 +82,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		if (input.endedAt === null) unsets.endedAt = '';
 		if (input.endedAt !== undefined && endedAt?.getTime() !== workspace.endedAt?.getTime()) {
 			updates.contractUpdatedAt = now;
+			unsets.contractEndSource = '';
 			unsets['offboarding.earlyRequest'] = '';
 			updates['offboarding.revision'] = new ObjectId();
 		}
