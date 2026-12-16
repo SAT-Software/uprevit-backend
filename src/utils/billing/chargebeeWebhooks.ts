@@ -298,7 +298,7 @@ const syncContractEndFromChargebee = async (
 	const workspaces = db.collection<Workspace>('workspaces');
 	const workspace = await workspaces.findOne({ _id: workspaceId }, { session });
 	if (!workspace || workspace.endedAt?.getTime() === endedAt?.getTime()) return;
-	if (!endedAt && workspace.contractEndSource !== 'chargebee') return;
+	if (workspace.endedAt && workspace.contractEndSource !== 'chargebee') return;
 	if (workspace.deletionJobId) throw new Error('Retry contract sync after offboarding unlocks');
 	const changed = { contractUpdatedAt: new Date(), 'offboarding.revision': new ObjectId() };
 	const result = await workspaces.updateOne({
