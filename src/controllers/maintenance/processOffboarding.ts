@@ -67,7 +67,7 @@ const processJob = async (db: Db, job: OffboardingJob) => {
 		});
 		return;
 	}
-	requireSafe(job.preview && new Set(approvers.map(String)).size === (memberId ? 1 : 2), 'Missing approval');
+	requireSafe(job.preview && approvers.length === (memberId ? 1 : 2), 'Missing approval');
 	await checkTarget(db, workspace, job);
 	if (!job.startedAt) {
 		requireSafe(job.preview!.digest === preview.digest, 'Inventory changed. Refresh the preview and approve again.');

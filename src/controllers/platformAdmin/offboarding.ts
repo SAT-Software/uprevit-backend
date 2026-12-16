@@ -49,12 +49,15 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent) =
 					requests: requests.map((job) => {
 						const member = members.find((user) => user._id.equals(job.memberId));
 						const unchanged = member?.status === 'inactive' && memberDigest(member) === job.target;
+						const approved = job.approvers.some((approver) => approver.equals(operator._id));
+						const finalFrom = job.firstApprovedAt && job.firstApprovedAt.getTime() + DAY;
 						return {
 							id: job._id, status: job.status, error: job.error, started: Boolean(job.startedAt),
 							kind: job.memberId ? 'member' : 'workspace', createdAt: job.createdAt,
 							member: unchanged ? { name: member.name, email: member.email } : undefined,
 							preview: job.preview, approvals: job.approvers.length,
-							alreadyApproved: job.approvers.some((approver) => approver.equals(operator._id)),
+							alreadyApproved: approved,
+							finalApprovalFrom: approved && finalFrom && finalFrom > Date.now() ? new Date(finalFrom) : undefined,
 						};
 					}),
 				},
@@ -92,18 +95,25 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent) =
 				await checkTarget(db, workspace, job);
 				requireSafe((await requests.updateOne(filter, {
 					$set: { status: job.startedAt ? 'queued' : 'preparing', ...(!job.startedAt && { approvers: [] }) },
-					$unset: { leaseUntil: '', error: '', retries: '', ...(!job.startedAt && { preview: '' as const, retentionReference: '' as const }) },
+					$unset: {
+						leaseUntil: '', error: '', retries: '',
+						...(!job.startedAt && { preview: '' as const, retentionReference: '' as const, firstApprovedAt: '' as const }),
+					},
 				})).modifiedCount, 'Request changed');
 			} else if (input.action === 'approve' && job.status === 'review') {
 				await checkTarget(db, workspace, job);
 				requireSafe(job.preview && input.digest === job.preview.digest && input.confirmed === true,
 					'Review the current preview and confirm');
-				requireSafe(!job.approvers.some((approver) => approver.equals(operator._id)), 'A different operator must approve');
+				requireSafe(!job.approvers.some((approver) => approver.equals(operator._id))
+					|| Date.now() >= job.firstApprovedAt!.getTime() + DAY, 'Give the final approval 24 hours after the first');
 				requireSafe(job.memberId || input.workspaceName === workspace.workspaceName, 'Workspace name does not match');
 				const approvers = [...job.approvers, operator._id];
 				const retentionReference = job.memberId ? reference(input.retentionReference) : undefined;
 				const approved = await requests.updateOne({ ...filter, 'preview.digest': job.preview!.digest }, {
-					$set: { approvers, retentionReference, status: job.memberId || approvers.length === 2 ? 'queued' : 'review' },
+					$set: {
+						approvers, retentionReference, firstApprovedAt: job.firstApprovedAt ?? new Date(),
+						status: job.memberId || approvers.length === 2 ? 'queued' : 'review',
+					},
 				});
 				requireSafe(approved.modifiedCount, 'Request changed');
 			} else return ResponseWrapper.conflict('Action unavailable or request changed');

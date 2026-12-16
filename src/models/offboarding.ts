@@ -11,6 +11,7 @@ export type OffboardingJob = {
 	createdAt: Date;
 	status: 'preparing' | 'review' | 'queued' | 'failed';
 	approvers: ObjectId[];
+	firstApprovedAt?: Date;
 	retentionReference?: string;
 	preview?: { counts: Record<string, number>; digest: string };
 	startedAt?: Date;
