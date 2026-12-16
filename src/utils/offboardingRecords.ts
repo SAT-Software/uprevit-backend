@@ -109,6 +109,17 @@ export const scrubHistory = async (db: Db, member: WithId<User>, retainName: boo
 			requireSafe(result.matchedCount, 'Workflow changed. Retry to finish redaction.');
 		}
 	}
+	const { name } = member;
+	if (name.trim() && (!retainName || name.includes('@'))) {
+		const events = db.collection('workflowEvents');
+		const named = { workspaceId, $or: [{ 'data.repliedTo': name }, { 'data.notified': name }] };
+		const sameName = await db.collection('users').countDocuments({ workspaceId, name, _id: { $ne: _id } });
+		requireSafe(!sameName || !(await events.countDocuments(named)),
+			'Another member has the same name. Review workflow history manually.');
+		await events.updateMany({ workspaceId, 'data.repliedTo': name }, { $set: { 'data.repliedTo': 'Former member' } });
+		await events.updateMany({ workspaceId, 'data.notified': name }, { $set: { 'data.notified.$[entry]': 'Former member' } },
+			{ arrayFilters: [{ entry: name }] });
+	}
 	const audit = db.collection('auditLogV2');
 	const byActor = { workspaceId, 'actor.userId': { $in: actors } };
 	await audit.updateMany(byActor, {

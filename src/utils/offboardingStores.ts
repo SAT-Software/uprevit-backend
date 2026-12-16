@@ -91,13 +91,14 @@ export const storedFiles = async (db: Db, job: OffboardingJob, members: Member[]
 		requireSafe(attachment.key === `attachments/${attachment.attachmentId}`, 'Unverified support attachment');
 		await collect(support, attachment.key, true);
 	}
-	const exportIds = memberId ? await db.collection('exportJobs').distinct('_id', {
-		workspaceId, $or: [{ requestedByUserId: memberId }, { requestedBySub: { $in: loginIds(members[0]) } }],
-	}) : [];
+	const kept = memberId ? new Set((await db.collection('exportJobs').distinct('_id', {
+		workspaceId, $nor: [{ requestedByUserId: memberId }, { requestedBySub: { $in: loginIds(members[0]) } }],
+	})).map(String)) : new Set<string>();
 	for (const kind of ['products', 'reports', 'audit-logs']) {
 		const prefix = `exports/${kind}/${workspaceId}/`;
-		if (!memberId) await collect(exportsBucket, prefix);
-		else for (const id of exportIds) await collect(exportsBucket, `${prefix}${id}/`);
+		for (const entry of await versions(exportsBucket, prefix, false)) {
+			if (!kept.has(entry.Key.slice(prefix.length).split('/')[0])) files.get(exportsBucket)!.push(entry);
+		}
 	}
 	return files;
 };
