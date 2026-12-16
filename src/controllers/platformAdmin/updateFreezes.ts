@@ -1,7 +1,10 @@
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { ObjectId } from 'mongodb';
 import { Workspace } from '../../models/workspace';
-import { getDb } from '../../utils/db';
+import { getDb, withTransaction } from '../../utils/db';
+import { BILLING_ACCOUNTS_COLLECTION, type BillingAccount } from '../../models/billing';
+import { retrieveChargebeeSubscription } from '../../utils/billing/chargebeeClient';
+import { chargebeeContractEnd, isStaleChargebeeSubscriptionEvent } from '../../utils/billing/chargebeeWebhooks';
 import { ResponseWrapper } from '../../utils/responseWrapper';
 import { logError } from '../../utils/logger';
 import { requirePlatformOperator } from '../../utils/platformAdminContext';
@@ -13,6 +16,9 @@ type FreezeInput = {
 	usageFreezeEnabled?: boolean;
 	accessFreezeEnabled?: boolean;
 	endedAt?: string | null;
+	previewChargebee?: boolean;
+	chargebeeSubscriptionId?: string;
+	previousEndedAt?: string | null;
 };
 
 /**
@@ -40,11 +46,14 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			return ResponseWrapper.badRequest('Invalid JSON in request body');
 		}
 
-		if (
+		if (!input || typeof input !== 'object') return ResponseWrapper.badRequest('Invalid freeze settings');
+		const preview = input.previewChargebee === true;
+		const restore = input.chargebeeSubscriptionId !== undefined;
+		if (!preview && (
 			typeof input.usageFreezeEnabled !== 'boolean' &&
 			typeof input.accessFreezeEnabled !== 'boolean' &&
 			input.endedAt === undefined
-		) {
+		)) {
 			return ResponseWrapper.badRequest('At least one freeze flag or endedAt is required');
 		}
 
@@ -57,6 +66,29 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		const db = await getDb();
 		const workspace = await db.collection<Workspace>('workspaces').findOne({ _id: workspaceObjectId });
 		if (!workspace) return ResponseWrapper.notFound('Workspace not found');
+		const account = preview || restore || input.endedAt === null
+			? await db.collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION).findOne({ workspaceId: workspaceObjectId }) : null;
+		const subscriptionId = account?.chargebee?.subscriptionId;
+		if (preview || restore) {
+			if (!account || !subscriptionId || subscriptionId !== input.chargebeeSubscriptionId) {
+				return ResponseWrapper.conflict('Subscription changed. Refresh the workspace.');
+			}
+			const subscription = await retrieveChargebeeSubscription(subscriptionId);
+			if (subscription.id !== subscriptionId || subscription.customer_id !== account.chargebee?.customerId
+				|| isStaleChargebeeSubscriptionEvent(account, subscription)) {
+				return ResponseWrapper.conflict('Could not verify the current subscription. Refresh and try again.');
+			}
+			const end = chargebeeContractEnd(subscription);
+			if (end === undefined) return ResponseWrapper.conflict('Chargebee has no confirmed contract status.');
+			const effective = end?.toISOString() ?? null;
+			const previous = workspace.endedAt?.toISOString() ?? null;
+			if (preview) return ResponseWrapper.success({ data: { endedAt: effective, previousEndedAt: previous, chargebeeSubscriptionId: subscriptionId } });
+			if (input.endedAt !== effective || input.previousEndedAt !== previous) {
+				return ResponseWrapper.conflict('Contract date changed. Review the Chargebee date again.');
+			}
+		} else if (subscriptionId && input.endedAt === null) {
+			return ResponseWrapper.conflict('Use the Chargebee date instead of clearing a linked contract.');
+		}
 
 		const now = new Date();
 		const { operator } = operatorResult.context;
@@ -80,20 +112,31 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 
 		if (endedAt) updates.endedAt = endedAt;
 		if (input.endedAt === null) unsets.endedAt = '';
-		if (input.endedAt !== undefined && endedAt?.getTime() !== workspace.endedAt?.getTime()) {
+		if (restore || (input.endedAt !== undefined && endedAt?.getTime() !== workspace.endedAt?.getTime())) {
 			updates.contractUpdatedAt = now;
-			unsets.contractEndSource = '';
+			if (restore && endedAt) updates.contractEndSource = 'chargebee';
+			else unsets.contractEndSource = '';
 			unsets['offboarding.earlyRequest'] = '';
 			updates['offboarding.revision'] = new ObjectId();
 		}
 
-		const updated = await db.collection<Workspace>('workspaces').findOneAndUpdate(
-			{ _id: workspaceObjectId, deletionJobId: { $exists: false } },
-			{ ...(Object.keys(updates).length ? { $set: updates } : {}), ...(Object.keys(unsets).length ? { $unset: unsets } : {}) },
-			{ returnDocument: 'after' },
-		);
+		const updated = await withTransaction(async (tx, session) => {
+			if (account) {
+				const locked = await tx.collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION).updateOne({
+					_id: account._id, workspaceId: workspaceObjectId,
+					'chargebee.subscriptionId': subscriptionId ?? null,
+					'chargebee.resourceVersion': account.chargebee?.resourceVersion ?? null,
+				}, { $set: { updatedAt: now } }, { session });
+				if (!locked.matchedCount) return null;
+			}
+			return tx.collection<Workspace>('workspaces').findOneAndUpdate(
+				{ _id: workspaceObjectId, deletionJobId: { $exists: false }, contractUpdatedAt: workspace.contractUpdatedAt ?? { $exists: false } },
+				{ ...(Object.keys(updates).length ? { $set: updates } : {}), ...(Object.keys(unsets).length ? { $unset: unsets } : {}) },
+				{ returnDocument: 'after', session },
+			);
+		});
 
-		if (!updated) return ResponseWrapper.conflict('Deletion is already in progress');
+		if (!updated) return ResponseWrapper.conflict('Workspace changed or deletion started. Refresh and try again.');
 
 		const { auth } = operatorResult.context;
 		await recordPlatformAuditEvent({

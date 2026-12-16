@@ -285,16 +285,22 @@ export const applyChargebeeSubscriptionMirror = async ({
 	});
 };
 
+export const chargebeeContractEnd = (subscription: ChargebeeSubscription): Date | null | undefined => {
+	if (['active', 'in_trial'].includes(subscription.status)) return null;
+	if (!['cancelled', 'non_renewing'].includes(subscription.status)) return undefined;
+	const end = unixToDate(subscription.cancelled_at ?? subscription.current_term_end);
+	if (!end || !(end.getTime() > 0)) throw new Error('Missing Chargebee cancellation date');
+	return end;
+};
+
 const syncContractEndFromChargebee = async (
 	db: Db,
 	session: ClientSession,
 	workspaceId: ObjectId,
 	subscription: ChargebeeSubscription,
 ): Promise<void> => {
-	const cancelling = ['cancelled', 'non_renewing'].includes(subscription.status);
-	if (!cancelling && !['active', 'in_trial'].includes(subscription.status)) return;
-	const endedAt = cancelling ? unixToDate(subscription.cancelled_at ?? subscription.current_term_end) : undefined;
-	if (cancelling && (!endedAt || !(endedAt.getTime() > 0))) throw new Error('Missing Chargebee cancellation date');
+	const endedAt = chargebeeContractEnd(subscription);
+	if (endedAt === undefined) return;
 	const workspaces = db.collection<Workspace>('workspaces');
 	const workspace = await workspaces.findOne({ _id: workspaceId }, { session });
 	if (!workspace || workspace.endedAt?.getTime() === endedAt?.getTime()) return;

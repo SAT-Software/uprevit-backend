@@ -2932,6 +2932,10 @@ Resources:
     Properties:
       CodeUri: src/
       Handler: controllers/platformAdmin/updateFreezes.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Events:
         PlatformAdminUpdateFreezes:
           Type: Api
