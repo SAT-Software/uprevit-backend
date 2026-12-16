@@ -15,7 +15,6 @@ import { ACTIVE_WORKFLOW_STATUSES, WORKFLOWS_COLLECTION } from '../models/workfl
 import { getDb, withTransaction } from './db';
 import {
 	cognitoUserExists,
-	cognitoUserSub,
 	createInvitedCognitoUser,
 	deleteCognitoInviteUser,
 	normalizeInviteEmail,
@@ -336,11 +335,7 @@ export const reactivateWorkspaceUser = async (
 	}
 
 	let cognitoSub = existingUser.cognitoSub;
-	const hasCognitoAccount = await cognitoUserExists(normalizedEmail);
-	const loginSub = cognitoSub && hasCognitoAccount ? await cognitoUserSub(normalizedEmail) : null;
-	if (loginSub && loginSub !== cognitoSub) {
-		throw new UserReactivationError('This email now belongs to a different login. Contact support.');
-	}
+	const hasCognitoAccount = await cognitoUserExists(normalizedEmail, existingUser);
 	if (existingUser.removedAt) {
 		const claim = await db.collection<User>('users').updateOne({
 			_id: userId, workspaceId, status: 'inactive', removedAt: existingUser.removedAt,
@@ -350,17 +345,18 @@ export const reactivateWorkspaceUser = async (
 		if (!claim.matchedCount) throw new UserReactivationError('Member status changed or erasure in progress');
 	}
 	let createdNewCognito = false;
+	let enabledLogin = false;
 
 	const rollbackCognito = async (): Promise<void> => {
 		if (createdNewCognito) {
-			await deleteCognitoInviteUser(normalizedEmail);
+			await deleteCognitoInviteUser(cognitoSub);
 			return;
 		}
 
-		if (hasCognitoAccount) {
-			await disableCognitoUser(normalizedEmail);
-			await setCognitoStatus(normalizedEmail, 'inactive');
-			await syncMemberCognitoGroups(normalizedEmail, null);
+		if (enabledLogin) {
+			await disableCognitoUser(cognitoSub);
+			await setCognitoStatus(cognitoSub, 'inactive');
+			await syncMemberCognitoGroups(cognitoSub, null);
 		}
 	};
 
@@ -402,10 +398,11 @@ export const reactivateWorkspaceUser = async (
 			cognitoSub = created.cognitoSub;
 			createdNewCognito = true;
 		} else {
-			await enableCognitoUser(normalizedEmail);
+			await enableCognitoUser(cognitoSub);
+			enabledLogin = true;
 			await cognito.send(new AdminUpdateUserAttributesCommand({
 				UserPoolId: process.env.USER_POOL_ID!,
-				Username: normalizedEmail,
+				Username: cognitoSub,
 				UserAttributes: [
 					{ Name: 'name', Value: input.name },
 					{ Name: 'custom:userId', Value: userId.toString() },
@@ -414,7 +411,7 @@ export const reactivateWorkspaceUser = async (
 				],
 			}));
 
-			await syncMemberCognitoGroups(normalizedEmail, access);
+			await syncMemberCognitoGroups(cognitoSub, access);
 		}
 
 		await db.collection<User>('users').updateOne(

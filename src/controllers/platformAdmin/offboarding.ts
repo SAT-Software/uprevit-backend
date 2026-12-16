@@ -112,7 +112,8 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent) =
 					'Review the current preview and confirm');
 				requireSafe(input.approvals === job.approvers.length, 'Approvals changed. Review the request again.');
 				requireSafe(!job.approvers.some((approver) => approver.equals(operator._id))
-					|| Date.now() >= job.firstApprovedAt!.getTime() + DAY, 'Give the final approval 24 hours after the first');
+					|| (job.firstApprovedAt && Date.now() >= job.firstApprovedAt.getTime() + DAY),
+				'Wait 24 hours or ask another operator to approve');
 				requireSafe(job.memberId || input.workspaceName === workspace.workspaceName, 'Workspace name does not match');
 				const approvers = [...job.approvers, operator._id];
 				const retentionReference = job.memberId ? reference(input.retentionReference) : undefined;

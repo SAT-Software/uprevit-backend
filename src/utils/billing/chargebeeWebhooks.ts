@@ -1,4 +1,4 @@
-import { ObjectId } from 'mongodb';
+import { ObjectId, type ClientSession, type Db } from 'mongodb';
 import {
 	BILLING_ACCOUNTS_COLLECTION,
 	type BillingAccount,
@@ -6,7 +6,7 @@ import {
 	type BillingCadence,
 } from '../../models/billing';
 import type { Workspace } from '../../models/workspace';
-import { getDb } from '../db';
+import { getDb, withTransaction } from '../db';
 import { logError } from '../logger';
 import {
 	getChargebeeApproverSeatAddonItemPriceIds,
@@ -153,7 +153,8 @@ export const resolveChargebeeSubscriptionForMirror = async (
 	account: BillingAccount,
 	subscription: ChargebeeSubscription,
 ): Promise<ChargebeeSubscription> => {
-	if (!isStaleChargebeeSubscriptionEvent(account, subscription)) {
+	if ((subscription.resource_version != null || !account.chargebee?.subscriptionId)
+		&& !isStaleChargebeeSubscriptionEvent(account, subscription)) {
 		return subscription;
 	}
 
@@ -261,44 +262,51 @@ export const applyChargebeeSubscriptionMirror = async ({
 	subscription: ChargebeeSubscription;
 	invoices?: ChargebeeInvoice[];
 }): Promise<BillingAccount & { _id: ObjectId }> => {
-	const db = await getDb();
-	const update = buildChargebeeMirrorUpdate(account, subscription, {
-		invoicePastDue: resolveInvoicePastDue(account, invoices),
+	return withTransaction(async (db, session) => {
+		const accounts = db.collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION);
+		const current = await accounts.findOne({ _id: account._id }, { session });
+		if (!current || current.chargebee?.subscriptionId !== account.chargebee?.subscriptionId
+			|| current.chargebee?.customerId !== subscription.customer_id) {
+			throw new Error('Chargebee subscription link changed');
+		}
+		if (current.chargebee?.subscriptionId === subscription.id) {
+			if (isStaleChargebeeSubscriptionEvent(current, subscription)) return current;
+			if (current.chargebee.resourceVersion != null && subscription.resource_version == null) {
+				throw new Error('Missing Chargebee subscription version');
+			}
+		}
+		const update = buildChargebeeMirrorUpdate(current, subscription, {
+			invoicePastDue: resolveInvoicePastDue(current, invoices),
+		});
+		if (invoices) update.pastDueCheckAt = resolveNextInvoiceDeadline(invoices, current.netTermDays);
+		await accounts.updateOne({ _id: current._id }, { $set: update }, { session });
+		await syncContractEndFromChargebee(db, session, current.workspaceId, subscription);
+		return { ...current, ...update };
 	});
-	if (invoices) update.pastDueCheckAt = resolveNextInvoiceDeadline(invoices, account.netTermDays);
-
-	await db.collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION).updateOne(
-		{ _id: account._id },
-		{ $set: update },
-	);
-
-	const updated = await db.collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION).findOne({
-		_id: account._id,
-	});
-
-	return updated as BillingAccount & { _id: ObjectId };
 };
 
-export const syncContractEndFromChargebee = async (
+const syncContractEndFromChargebee = async (
+	db: Db,
+	session: ClientSession,
 	workspaceId: ObjectId,
 	subscription: ChargebeeSubscription,
-): Promise<boolean> => {
+): Promise<void> => {
 	const cancelling = ['cancelled', 'non_renewing'].includes(subscription.status);
+	if (!cancelling && !['active', 'in_trial'].includes(subscription.status)) return;
 	const endedAt = cancelling ? unixToDate(subscription.cancelled_at ?? subscription.current_term_end) : undefined;
-	if (cancelling && !endedAt) return true;
-	const workspaces = (await getDb()).collection<Workspace>('workspaces');
-	const workspace = await workspaces.findOne({ _id: workspaceId });
-	if (!workspace) return true;
-	if (workspace.deletionJobId) return false;
-	if (workspace.endedAt?.getTime() === endedAt?.getTime()) return true;
-	if (!endedAt && workspace.contractEndSource !== 'chargebee') return true;
+	if (cancelling && (!endedAt || !(endedAt.getTime() > 0))) throw new Error('Missing Chargebee cancellation date');
+	const workspaces = db.collection<Workspace>('workspaces');
+	const workspace = await workspaces.findOne({ _id: workspaceId }, { session });
+	if (!workspace || workspace.endedAt?.getTime() === endedAt?.getTime()) return;
+	if (!endedAt && workspace.contractEndSource !== 'chargebee') return;
+	if (workspace.deletionJobId) throw new Error('Retry contract sync after offboarding unlocks');
 	const changed = { contractUpdatedAt: new Date(), 'offboarding.revision': new ObjectId() };
 	const result = await workspaces.updateOne({
 		_id: workspaceId, deletionJobId: { $exists: false }, endedAt: workspace.endedAt ?? { $exists: false },
 	}, endedAt
 		? { $set: { endedAt, contractEndSource: 'chargebee', ...changed }, $unset: { 'offboarding.earlyRequest': '' } }
-		: { $set: changed, $unset: { endedAt: '', contractEndSource: '', 'offboarding.earlyRequest': '' } });
-	return result.matchedCount > 0;
+		: { $set: changed, $unset: { endedAt: '', contractEndSource: '', 'offboarding.earlyRequest': '' } }, { session });
+	if (!result.matchedCount) throw new Error('Retry contract sync after workspace change');
 };
 
 export const syncPastDueFromChargebee = async (subscriptionId: string): Promise<boolean> => {
@@ -311,6 +319,17 @@ export const syncPastDueFromChargebee = async (subscriptionId: string): Promise<
 		? await listChargebeeInvoicesForCustomer(customerId)
 		: undefined;
 
+	if (subscription.resource_version == null) {
+		const pastDue = resolveInvoicePastDue(account, invoices);
+		const result = await (await getDb()).collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION).updateOne(
+			{ _id: account._id },
+			{ $set: {
+				pastDue, status: mapAccountStatus(account.chargebee?.subscriptionStatus ?? subscription.status, pastDue),
+				...(invoices && { pastDueCheckAt: resolveNextInvoiceDeadline(invoices, account.netTermDays) }),
+			} },
+		);
+		return result.acknowledged;
+	}
 	await applyChargebeeSubscriptionMirror({ account, subscription, invoices });
 	return true;
 };

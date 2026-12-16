@@ -9,7 +9,7 @@ import { emitMonitoringMetric } from '../../utils/metrics';
 import { checkTarget, DAY, digest, jobs, memberDigest, OffboardingConflict, requireSafe } from '../../utils/offboarding';
 import { externalIdentities, removeFiles, storedFiles } from '../../utils/offboardingStores';
 import {
-	assertNameRedactable, recordFilters, redactPlatformInvites, removeRecords, scrubHistory,
+	planHistoryRedaction, recordFilters, redactPlatformInvites, removeRecords, scrubHistory,
 } from '../../utils/offboardingRecords';
 
 const inventory = async (db: Db, job: OffboardingJob) => {
@@ -70,7 +70,7 @@ const processJob = async (db: Db, job: OffboardingJob) => {
 		return;
 	}
 	requireSafe(job.preview && approvers.length === (memberId ? 1 : 2), 'Missing approval');
-	if (memberId) await assertNameRedactable(db, members[0], Boolean(job.retentionReference));
+	const plan = memberId ? await planHistoryRedaction(db, members[0], Boolean(job.retentionReference)) : [];
 	await checkTarget(db, workspace, job);
 	if (!job.startedAt) {
 		requireSafe(job.preview!.digest === preview.digest, 'Inventory changed. Refresh the preview and approve again.');
@@ -86,7 +86,7 @@ const processJob = async (db: Db, job: OffboardingJob) => {
 	requireSafe(!remaining.logins.length && !remaining.persons.length, 'Identity removal not yet verified');
 	const remainingFiles = await storedFiles(db, job, members);
 	requireSafe([...remainingFiles.values()].every((entries) => !entries.length), 'Files remain. Retry to verify.');
-	if (memberId) await scrubHistory(db, members[0], Boolean(job.retentionReference));
+	if (memberId) await scrubHistory(db, members[0], Boolean(job.retentionReference), plan);
 	await redactPlatformInvites(db, job, members);
 	await removeRecords(db, filters);
 	await withTransaction(async (tx, session) => {
@@ -113,6 +113,7 @@ const processJob = async (db: Db, job: OffboardingJob) => {
 			changes: [
 				{ path: 'deleted', to: job.preview!.counts },
 				{ path: 'approvals', to: approvers.length },
+				...(memberId ? [{ path: 'expiredExportCleanup', to: 'Deferred to export bucket lifecycle' }] : []),
 				{ path: 'retentionReference', to: job.retentionReference },
 			],
 		}, { session });

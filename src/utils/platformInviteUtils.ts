@@ -29,22 +29,15 @@ export class InviteEmailConflictError extends Error {
  * Returns true when a Cognito user already exists for the email.
  * @param {string} email Email address
  */
-export const cognitoUserSub = async (email: string): Promise<string | null> => {
+export const cognitoUserExists = async (email: string, member?: User): Promise<boolean> => {
 	try {
 		const user = await cognito.send(new AdminGetUserCommand({ UserPoolId: process.env.USER_POOL_ID!, Username: email }));
-		return user.UserAttributes?.find((attribute) => attribute.Name === 'sub')?.Value ?? null;
-	} catch (error) {
-		if (error instanceof UserNotFoundException) return null;
-		throw error;
-	}
-};
-
-export const cognitoUserExists = async (email: string): Promise<boolean> => {
-	try {
-		await cognito.send(new AdminGetUserCommand({
-			UserPoolId: process.env.USER_POOL_ID!,
-			Username: email,
-		}));
+		const attributes = new Map(user.UserAttributes?.map(({ Name, Value }) => [Name, Value]));
+		if (member && (!member.cognitoSub || attributes.get('sub') !== member.cognitoSub
+			|| attributes.get('custom:userId') !== member._id?.toString()
+			|| attributes.get('custom:workspaceId') !== member.workspaceId?.toString())) {
+			throw new InviteEmailConflictError('Login does not match the removed member. Contact support.');
+		}
 		return true;
 	} catch (error) {
 		if (error instanceof UserNotFoundException) return false;

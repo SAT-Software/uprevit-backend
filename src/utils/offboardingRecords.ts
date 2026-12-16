@@ -88,65 +88,84 @@ const snapshotUpdates = (doc: Document, member: WithId<User>, retainName: boolea
 	return changes;
 };
 
-const redactsName = (member: User, retainName: boolean) => !retainName || member.name.includes('@');
+const former = 'Former member';
 
-const namePattern = (name: string) => {
-	const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-	return { contains: new RegExp(escaped), word: new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'gu') };
-};
-
-export const assertNameRedactable = async (db: Db, member: WithId<User>, retainName: boolean) => {
-	if (!redactsName(member, retainName)) return;
-	requireSafe(member.name.trim(), 'Missing member name');
-	const { contains, word } = namePattern(member.name);
-	const others = await db.collection<User>('users').find({
-		workspaceId: member.workspaceId, name: contains, _id: { $ne: member._id },
-	}, { projection: { name: 1 } }).toArray();
-	requireSafe(!others.some((user) => user.name.match(word)),
-		'Another member has the same or an overlapping name. Review history manually before erasure.');
-};
-
-const scrubNameCopies = async (db: Db, member: WithId<User>) => {
-	const { workspaceId, name } = member;
-	await assertNameRedactable(db, member, false);
-	const { contains, word } = namePattern(name);
-	const swap = (value: unknown) => typeof value === 'string' ? value.replace(word, 'Former member') : value;
-	const events = db.collection('workflowEvents');
-	for (const field of ['data.repliedTo', 'data.requestedBy']) {
-		await events.updateMany({ workspaceId, [field]: name }, { $set: { [field]: 'Former member' } });
+export const planHistoryRedaction = async (db: Db, member: WithId<User>, retainName: boolean) => {
+	const { workspaceId, _id } = member;
+	const redact = (name: string) => name && name !== former && (!retainName || name.includes('@'));
+	const updates: { workflowId: ObjectId; names: string[] }[] = [];
+	const workflows = db.collection('workflows').find({
+		workspaceId, $or: [{ 'assignments.userId': _id }, { 'replacedAssignments.userId': _id }],
+	}, { projection: { assignments: 1, replacedAssignments: 1 } });
+	for await (const workflow of workflows) {
+		const assignments = [...workflow.assignments, ...(workflow.replacedAssignments ?? [])];
+		const names = assignments.filter((a) => _id.equals(a.userId) && redact(a.userSnapshot.name))
+			.map((a) => a.userSnapshot.name as string);
+		if (!names.length) continue;
+		const shared = assignments.some((a) => !_id.equals(a.userId) && names.includes(a.userSnapshot.name));
+		requireSafe(!shared, 'Ambiguous approver history. Review the shared display name before erasure.');
+		updates.push({ workflowId: workflow._id, names });
 	}
-	await events.updateMany({ workspaceId, 'data.notified': name }, { $set: { 'data.notified.$[entry]': 'Former member' } },
-		{ arrayFilters: [{ entry: name }] });
-	const texts: [string, string[]][] = [['auditLogV2', ['summary', 'actor.name']], ['notifications', ['title', 'body']]];
-	for (const [collection, fields] of texts) {
-		const records = db.collection(collection);
-		const query = { workspaceId, $or: [...fields.map((field) => ({ [field]: contains })),
-			...(collection === 'auditLogV2' ? [{ 'changes.from': name }, { 'changes.to': name }] : [])] };
-		for await (const row of records.find(query)) {
-			const set: Document = {};
-			for (const field of fields) {
-				const [head, tail] = field.split('.');
-				const value = tail ? row[head]?.[tail] : row[head];
-				if (swap(value) !== value) set[field] = swap(value);
-			}
-			if (Array.isArray(row.changes)) {
-				const changes = row.changes.map((change: Document) => ({ ...change, from: swap(change.from), to: swap(change.to) }));
-				if (JSON.stringify(changes) !== JSON.stringify(row.changes)) set.changes = changes;
-			}
-			if (Object.keys(set).length) await records.updateOne({ _id: row._id, workspaceId }, { $set: set });
+	return updates;
+};
+
+const scrubWorkflowCopies = async (
+	db: Db, member: WithId<User>, retainName: boolean, plan: Awaited<ReturnType<typeof planHistoryRedaction>>,
+) => {
+	const { workspaceId, _id } = member;
+	const events = db.collection('workflowEvents');
+	const notices = db.collection('notifications');
+	const neutral = { $set: { title: 'Workspace activity' }, $unset: { body: '' as const } };
+	const discussions = await db.collection('workflowDiscussion').distinct('_id', { workspaceId, 'authorSnapshot.userId': _id });
+	for (const field of ['data.repliedTo', 'data.requestedBy']) {
+		await events.updateMany({
+			workspaceId, 'data.discussionItemId': { $in: discussions }, [field]: retainName ? /@/ : { $exists: true },
+		}, { $set: { [field]: former } });
+	}
+	for (const { workflowId, names } of plan) {
+		await events.updateMany({ workspaceId, workflowId, 'data.notified': { $in: names } },
+			{ $set: { 'data.notified.$[entry]': former } }, { arrayFilters: [{ entry: { $in: names } }] });
+		const alternatives = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+		await notices.updateMany({
+			workspaceId, 'meta.workflowId': String(workflowId),
+			$or: [
+				{ type: 'workflow.approver_unavailable', title: new RegExp(`(?:^|, )(?:${alternatives})(?:, | can no longer approve )`) },
+				{ type: 'workflow.approval_requested', body: new RegExp(` instead of (?:${alternatives}) on "`) },
+				{ type: 'workflow.approver_replaced', body: new RegExp(`^(?:${alternatives}) now approves as `) },
+				{ type: 'workflow.change_request_addressed', body: new RegExp(`^(?:${alternatives})'s request, now yours`) },
+			],
+		}, neutral);
+	}
+	for (const side of ['from', 'to']) {
+		const actor = `data.${side}`;
+		const replacements = events.find({
+			workspaceId, type: 'approver_replaced', [`${actor}.userId`]: _id, ...(retainName && { [`${actor}.name`]: /@/ }),
+		});
+		for await (const event of replacements) {
+			await db.collection('auditLogV2').updateMany({
+				workspaceId, eventKey: 'workflow.approver_replaced', 'entity.id': String(event.workflowId),
+				occurredAt: event.createdAt, changes: { $elemMatch: { path: 'assignments.userId', [side]: event.data[side].name } },
+			}, { $set: { [`changes.$.${side}`]: former, summary: 'Replaced workflow approver' } });
 		}
 	}
+	await notices.updateMany({ workspaceId, $or: [
+		{ 'meta.removedUserId': String(_id) },
+		{ 'meta.actorUserId': String(_id), ...(retainName && { title: /@/ }) },
+	] }, neutral);
 };
 
-export const scrubHistory = async (db: Db, member: WithId<User>, retainName: boolean) => {
+export const scrubHistory = async (
+	db: Db, member: WithId<User>, retainName: boolean, plan: Awaited<ReturnType<typeof planHistoryRedaction>>,
+) => {
 	const { workspaceId, _id } = member;
 	const subs = loginIds(member);
 	const actors = [...subs, _id.toString()];
 	requireSafe(member.email.trim(), 'Missing member email');
 	const email = member.email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-	const emails = new RegExp(email, 'i');
+	const address = new RegExp(`^${email}$`, 'i');
+	await scrubWorkflowCopies(db, member, retainName, plan);
 	await db.collection('audit_log').updateMany({
-		...await legacyScope(db, workspaceId!), actionBy: { $in: [...actors, member.email] },
+		...await legacyScope(db, workspaceId!), actionBy: { $in: [...actors, address] },
 	}, { $set: { actionBy: 'Former member' } });
 	for (const name of ['workflows', 'workflowDiscussion', 'workflowEvents']) {
 		const records = db.collection(name);
@@ -160,8 +179,9 @@ export const scrubHistory = async (db: Db, member: WithId<User>, retainName: boo
 		}
 	}
 	const audit = db.collection('auditLogV2');
-	if (redactsName(member, retainName)) await scrubNameCopies(db, member);
-	await audit.updateMany({ workspaceId, 'actor.name': emails }, { $set: { 'actor.name': 'Former member' } });
+	await audit.updateMany({
+		workspaceId, 'legacy.source': 'audit_log', 'actor.name': { $in: [...actors, address] },
+	}, { $set: { 'actor.name': former } });
 	const byActor = { workspaceId, 'actor.userId': { $in: actors } };
 	await audit.updateMany(byActor, {
 		$unset: { 'actor.email': '', 'actor.profileAvatar': '' },
@@ -172,11 +192,6 @@ export const scrubHistory = async (db: Db, member: WithId<User>, retainName: boo
 		$unset: { changes: '' },
 		$set: { summary: retainName && !member.name.includes('@') ? `Member event: ${member.name}` : 'Former member event' },
 	});
-	await audit.updateMany({ workspaceId, summary: emails }, { $set: { summary: 'Member event' } });
-	await db.collection('notifications').updateMany({
-		workspaceId, userId: { $ne: _id },
-		$or: [{ 'meta.removedUserId': String(_id) }, { title: emails }, { body: emails }],
-	}, { $set: { title: 'Workspace activity' }, $unset: { body: '', meta: '' } });
 	await db.collection<{ adminIds: ObjectId[]; userIds: ObjectId[] }>('workspaces')
 		.updateOne({ _id: workspaceId! }, { $pull: { adminIds: _id, userIds: _id } });
 };
