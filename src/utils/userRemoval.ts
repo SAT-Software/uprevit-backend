@@ -15,6 +15,7 @@ import { ACTIVE_WORKFLOW_STATUSES, WORKFLOWS_COLLECTION } from '../models/workfl
 import { getDb, withTransaction } from './db';
 import {
 	cognitoUserExists,
+	cognitoUserSub,
 	createInvitedCognitoUser,
 	deleteCognitoInviteUser,
 	normalizeInviteEmail,
@@ -336,6 +337,10 @@ export const reactivateWorkspaceUser = async (
 
 	let cognitoSub = existingUser.cognitoSub;
 	const hasCognitoAccount = await cognitoUserExists(normalizedEmail);
+	const loginSub = cognitoSub && hasCognitoAccount ? await cognitoUserSub(normalizedEmail) : null;
+	if (loginSub && loginSub !== cognitoSub) {
+		throw new UserReactivationError('This email now belongs to a different login. Contact support.');
+	}
 	if (existingUser.removedAt) {
 		const claim = await db.collection<User>('users').updateOne({
 			_id: userId, workspaceId, status: 'inactive', removedAt: existingUser.removedAt,

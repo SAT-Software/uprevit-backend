@@ -33,7 +33,13 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent) =
 		await assertOperator(db, workspaceId, operator);
 		const workspaces = db.collection<Workspace>('workspaces');
 		const workspace = await workspaces.findOne({ _id: workspaceId });
-		if (!workspace) return ResponseWrapper.notFound('Workspace not found');
+		if (!workspace) {
+			const receipt = event.httpMethod === 'GET' && await db.collection('platformAuditLogs').findOne({
+				action: 'workspace.offboarding', 'target.type': 'workspace', 'target.workspaceId': workspaceId,
+				summary: 'Workspace deletion verified',
+			});
+			return receipt ? ResponseWrapper.success({ data: { deletedAt: receipt.occurredAt } }) : ResponseWrapper.notFound('Workspace not found');
+		}
 		const end = workspace.endedAt?.getTime();
 		const policy = workspace.offboarding;
 		if (event.httpMethod === 'GET') {
@@ -96,7 +102,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent) =
 				requireSafe((await requests.updateOne(filter, {
 					$set: { status: job.startedAt ? 'queued' : 'preparing', ...(!job.startedAt && { approvers: [] }) },
 					$unset: {
-						leaseUntil: '', error: '', retries: '',
+						leaseUntil: '', error: '', retries: '', claims: '',
 						...(!job.startedAt && { preview: '' as const, retentionReference: '' as const, firstApprovedAt: '' as const }),
 					},
 				})).modifiedCount, 'Request changed');
@@ -104,6 +110,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent) =
 				await checkTarget(db, workspace, job);
 				requireSafe(job.preview && input.digest === job.preview.digest && input.confirmed === true,
 					'Review the current preview and confirm');
+				requireSafe(input.approvals === job.approvers.length, 'Approvals changed. Review the request again.');
 				requireSafe(!job.approvers.some((approver) => approver.equals(operator._id))
 					|| Date.now() >= job.firstApprovedAt!.getTime() + DAY, 'Give the final approval 24 hours after the first');
 				requireSafe(job.memberId || input.workspaceName === workspace.workspaceName, 'Workspace name does not match');

@@ -8,7 +8,9 @@ import { logError } from '../../utils/logger';
 import { emitMonitoringMetric } from '../../utils/metrics';
 import { checkTarget, DAY, digest, jobs, memberDigest, OffboardingConflict, requireSafe } from '../../utils/offboarding';
 import { externalIdentities, removeFiles, storedFiles } from '../../utils/offboardingStores';
-import { recordFilters, redactPlatformInvites, removeRecords, scrubHistory } from '../../utils/offboardingRecords';
+import {
+	assertNameRedactable, recordFilters, redactPlatformInvites, removeRecords, scrubHistory,
+} from '../../utils/offboardingRecords';
 
 const inventory = async (db: Db, job: OffboardingJob) => {
 	const { workspaceId, memberId } = job;
@@ -63,11 +65,12 @@ const processJob = async (db: Db, job: OffboardingJob) => {
 	const { members, memberScope, files, filters, preview } = await inventory(db, job);
 	if (job.status === 'preparing') {
 		await jobs(db).updateOne({ _id, status: 'preparing' }, {
-			$set: { preview, status: 'review' }, $unset: { leaseUntil: '' },
+			$set: { preview, status: 'review' }, $unset: { leaseUntil: '', claims: '' },
 		});
 		return;
 	}
 	requireSafe(job.preview && approvers.length === (memberId ? 1 : 2), 'Missing approval');
+	if (memberId) await assertNameRedactable(db, members[0], Boolean(job.retentionReference));
 	await checkTarget(db, workspace, job);
 	if (!job.startedAt) {
 		requireSafe(job.preview!.digest === preview.digest, 'Inventory changed. Refresh the preview and approve again.');
@@ -127,8 +130,15 @@ export const lambdaHandler = async () => {
 	const job = await jobs(db).findOneAndUpdate({
 		status: { $in: ['preparing', 'queued'] },
 		$or: [{ leaseUntil: { $exists: false } }, { leaseUntil: { $lt: now } }],
-	}, { $set: { leaseUntil: new Date(now.getTime() + 16 * 60000) } }, { sort: { createdAt: 1 }, returnDocument: 'after' });
+	}, { $set: { leaseUntil: new Date(now.getTime() + 16 * 60000) }, $inc: { claims: 1 } },
+	{ sort: { createdAt: 1 }, returnDocument: 'after' });
 	if (!job) return;
+	if (job.claims! > 5) {
+		await jobs(db).updateOne({ _id: job._id, leaseUntil: job.leaseUntil },
+			{ $set: { status: 'failed', error: 'Runs keep timing out. Review the job before retrying.' }, $unset: { leaseUntil: '' } });
+		emitMonitoringMetric('OffboardingNeedsAttention');
+		return;
+	}
 	try {
 		await processJob(db, job);
 	} catch (error) {

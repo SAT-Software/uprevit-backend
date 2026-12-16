@@ -4,7 +4,9 @@ import { ACTIVE_WORKFLOW_STATUSES } from '../../models/workflow';
 import { WORKFLOW_DISCUSSION_KINDS, type WorkflowDiscussionItem, type WorkflowDiscussionKind } from '../../models/workflowDiscussion';
 import { logError } from '../../utils/logger';
 import { ResponseWrapper } from '../../utils/responseWrapper';
-import { canAddressRequest, canComment, getProductTeamIds, withAttachmentUrls, workflowDiscussion } from '../../utils/workflowDiscussion';
+import {
+	canAddressRequest, canComment, getProductTeamIds, markFormerMembers, withAttachmentUrls, workflowDiscussion,
+} from '../../utils/workflowDiscussion';
 import { findWorkflow, requireWorkflowContext } from '../../utils/workflows';
 import { withTelemetry } from '../../utils/telemetry';
 
@@ -48,15 +50,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			getProductTeamIds(db, workflow),
 		]);
 		const isActive = ACTIVE_WORKFLOW_STATUSES.includes(workflow.status);
-		const authors = items.flatMap((item) => [
-			item.authorSnapshot, item.addressedBySnapshot, ...(item.replies ?? []).map((reply) => reply.authorSnapshot),
-		]).filter((actor) => actor !== undefined);
-		const active = new Set((await db.collection('users').distinct('_id', {
-			workspaceId: context.workspaceId, status: 'active', _id: { $in: authors.map((author) => author.userId) },
-		})).map(String));
-		for (const author of authors) {
-			if (!active.has(String(author.userId))) Object.assign(author, { formerMember: true, email: '' });
-		}
+		await markFormerMembers(db, context.workspaceId, items);
 
 		return ResponseWrapper.success({
 			message: 'Workflow discussion fetched successfully',

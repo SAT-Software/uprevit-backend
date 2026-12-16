@@ -10,6 +10,7 @@ import {
 	canComment,
 	getProductTeamIds,
 	lockActiveWorkflow,
+	markFormerMembers,
 	parseDiscussionAttachments,
 	recordAttachmentUploads,
 	scopeLabel,
@@ -120,7 +121,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			tab: 'discussion',
 		});
 
-		const [withUrls] = await withAttachmentUrls([updated], context.workspaceId);
+		const [withUrls] = await withAttachmentUrls(await markFormerMembers(db, context.workspaceId, [updated]), context.workspaceId);
 		return ResponseWrapper.created({ message: 'Reply added', item: withUrls });
 	} catch (err) {
 		if (err instanceof SyntaxError) return ResponseWrapper.badRequest('Invalid JSON in request body');

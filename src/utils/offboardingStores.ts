@@ -79,10 +79,16 @@ export const storedFiles = async (db: Db, job: OffboardingJob, members: Member[]
 			requireSafe(/^[a-zA-Z0-9_-]+$/.test(sub), 'Invalid login reference');
 			await collect(uploads, `uploads/pending/${sub}/`);
 		}
-		const avatar = toPersistedUploadKey(member.profileAvatar);
-		if (memberId && avatar) {
+		if (!memberId) continue;
+		const history = await db.collection('auditLogV2').find({
+			workspaceId, 'entity.type': 'user', 'entity.id': String(memberId), 'changes.path': 'profileAvatar',
+		}, { projection: { changes: 1 } }).toArray();
+		const avatars = new Set([member.profileAvatar, ...history.flatMap((row) => (row.changes as { path: string; from?: unknown; to?: unknown }[])
+			.filter((change) => change.path === 'profileAvatar').flatMap((change) => [change.from, change.to]))]
+			.map((value) => typeof value === 'string' ? toPersistedUploadKey(value) : null).filter(Boolean) as string[]);
+		const refs = avatars.size ? await assetReferences(db, workspaceId, memberId) : new Set<string>();
+		for (const avatar of avatars) {
 			requireSafe(avatar.startsWith(`${base}workspace/`), 'Review legacy avatar ownership');
-			const refs = await assetReferences(db, workspaceId, memberId);
 			if (!refs.has(avatar)) await collect(uploads, avatar, true);
 		}
 	}
@@ -91,14 +97,13 @@ export const storedFiles = async (db: Db, job: OffboardingJob, members: Member[]
 		requireSafe(attachment.key === `attachments/${attachment.attachmentId}`, 'Unverified support attachment');
 		await collect(support, attachment.key, true);
 	}
-	const kept = memberId ? new Set((await db.collection('exportJobs').distinct('_id', {
-		workspaceId, $nor: [{ requestedByUserId: memberId }, { requestedBySub: { $in: loginIds(members[0]) } }],
-	})).map(String)) : new Set<string>();
+	const exportIds = memberId ? await db.collection('exportJobs').distinct('_id', {
+		workspaceId, $or: [{ requestedByUserId: memberId }, { requestedBySub: { $in: loginIds(members[0]) } }],
+	}) : [];
 	for (const kind of ['products', 'reports', 'audit-logs']) {
 		const prefix = `exports/${kind}/${workspaceId}/`;
-		for (const entry of await versions(exportsBucket, prefix, false)) {
-			if (!kept.has(entry.Key.slice(prefix.length).split('/')[0])) files.get(exportsBucket)!.push(entry);
-		}
+		if (!memberId) await collect(exportsBucket, prefix);
+		else for (const id of exportIds) await collect(exportsBucket, `${prefix}${id}/`);
 	}
 	return files;
 };

@@ -282,18 +282,23 @@ export const applyChargebeeSubscriptionMirror = async ({
 export const syncContractEndFromChargebee = async (
 	workspaceId: ObjectId,
 	subscription: ChargebeeSubscription,
-): Promise<void> => {
-	const endedAt = ['cancelled', 'non_renewing'].includes(subscription.status)
-		? unixToDate(subscription.cancelled_at ?? subscription.current_term_end)
-		: undefined;
+): Promise<boolean> => {
+	const cancelling = ['cancelled', 'non_renewing'].includes(subscription.status);
+	const endedAt = cancelling ? unixToDate(subscription.cancelled_at ?? subscription.current_term_end) : undefined;
+	if (cancelling && !endedAt) return true;
 	const workspaces = (await getDb()).collection<Workspace>('workspaces');
-	const workspace = await workspaces.findOne({ _id: workspaceId, deletionJobId: { $exists: false } });
-	if (!workspace || workspace.endedAt?.getTime() === endedAt?.getTime()) return;
-	if (!endedAt && workspace.contractEndSource !== 'chargebee') return;
+	const workspace = await workspaces.findOne({ _id: workspaceId });
+	if (!workspace) return true;
+	if (workspace.deletionJobId) return false;
+	if (workspace.endedAt?.getTime() === endedAt?.getTime()) return true;
+	if (!endedAt && workspace.contractEndSource !== 'chargebee') return true;
 	const changed = { contractUpdatedAt: new Date(), 'offboarding.revision': new ObjectId() };
-	await workspaces.updateOne({ _id: workspaceId, deletionJobId: { $exists: false } }, endedAt
+	const result = await workspaces.updateOne({
+		_id: workspaceId, deletionJobId: { $exists: false }, endedAt: workspace.endedAt ?? { $exists: false },
+	}, endedAt
 		? { $set: { endedAt, contractEndSource: 'chargebee', ...changed }, $unset: { 'offboarding.earlyRequest': '' } }
 		: { $set: changed, $unset: { endedAt: '', contractEndSource: '', 'offboarding.earlyRequest': '' } });
+	return result.matchedCount > 0;
 };
 
 export const syncPastDueFromChargebee = async (subscriptionId: string): Promise<boolean> => {

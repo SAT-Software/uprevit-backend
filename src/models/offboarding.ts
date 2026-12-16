@@ -17,6 +17,7 @@ export type OffboardingJob = {
 	startedAt?: Date;
 	memberScope?: string;
 	retries?: number;
+	claims?: number;
 	leaseUntil?: Date;
 	error?: string;
 };

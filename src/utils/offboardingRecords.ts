@@ -88,6 +88,56 @@ const snapshotUpdates = (doc: Document, member: WithId<User>, retainName: boolea
 	return changes;
 };
 
+const redactsName = (member: User, retainName: boolean) => !retainName || member.name.includes('@');
+
+const namePattern = (name: string) => {
+	const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	return { contains: new RegExp(escaped), word: new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'gu') };
+};
+
+export const assertNameRedactable = async (db: Db, member: WithId<User>, retainName: boolean) => {
+	if (!redactsName(member, retainName)) return;
+	requireSafe(member.name.trim(), 'Missing member name');
+	const { contains, word } = namePattern(member.name);
+	const others = await db.collection<User>('users').find({
+		workspaceId: member.workspaceId, name: contains, _id: { $ne: member._id },
+	}, { projection: { name: 1 } }).toArray();
+	requireSafe(!others.some((user) => user.name.match(word)),
+		'Another member has the same or an overlapping name. Review history manually before erasure.');
+};
+
+const scrubNameCopies = async (db: Db, member: WithId<User>) => {
+	const { workspaceId, name } = member;
+	await assertNameRedactable(db, member, false);
+	const { contains, word } = namePattern(name);
+	const swap = (value: unknown) => typeof value === 'string' ? value.replace(word, 'Former member') : value;
+	const events = db.collection('workflowEvents');
+	for (const field of ['data.repliedTo', 'data.requestedBy']) {
+		await events.updateMany({ workspaceId, [field]: name }, { $set: { [field]: 'Former member' } });
+	}
+	await events.updateMany({ workspaceId, 'data.notified': name }, { $set: { 'data.notified.$[entry]': 'Former member' } },
+		{ arrayFilters: [{ entry: name }] });
+	const texts: [string, string[]][] = [['auditLogV2', ['summary', 'actor.name']], ['notifications', ['title', 'body']]];
+	for (const [collection, fields] of texts) {
+		const records = db.collection(collection);
+		const query = { workspaceId, $or: [...fields.map((field) => ({ [field]: contains })),
+			...(collection === 'auditLogV2' ? [{ 'changes.from': name }, { 'changes.to': name }] : [])] };
+		for await (const row of records.find(query)) {
+			const set: Document = {};
+			for (const field of fields) {
+				const [head, tail] = field.split('.');
+				const value = tail ? row[head]?.[tail] : row[head];
+				if (swap(value) !== value) set[field] = swap(value);
+			}
+			if (Array.isArray(row.changes)) {
+				const changes = row.changes.map((change: Document) => ({ ...change, from: swap(change.from), to: swap(change.to) }));
+				if (JSON.stringify(changes) !== JSON.stringify(row.changes)) set.changes = changes;
+			}
+			if (Object.keys(set).length) await records.updateOne({ _id: row._id, workspaceId }, { $set: set });
+		}
+	}
+};
+
 export const scrubHistory = async (db: Db, member: WithId<User>, retainName: boolean) => {
 	const { workspaceId, _id } = member;
 	const subs = loginIds(member);
@@ -109,18 +159,9 @@ export const scrubHistory = async (db: Db, member: WithId<User>, retainName: boo
 			requireSafe(result.matchedCount, 'Workflow changed. Retry to finish redaction.');
 		}
 	}
-	const { name } = member;
-	if (name.trim() && (!retainName || name.includes('@'))) {
-		const events = db.collection('workflowEvents');
-		const named = { workspaceId, $or: [{ 'data.repliedTo': name }, { 'data.notified': name }] };
-		const sameName = await db.collection('users').countDocuments({ workspaceId, name, _id: { $ne: _id } });
-		requireSafe(!sameName || !(await events.countDocuments(named)),
-			'Another member has the same name. Review workflow history manually.');
-		await events.updateMany({ workspaceId, 'data.repliedTo': name }, { $set: { 'data.repliedTo': 'Former member' } });
-		await events.updateMany({ workspaceId, 'data.notified': name }, { $set: { 'data.notified.$[entry]': 'Former member' } },
-			{ arrayFilters: [{ entry: name }] });
-	}
 	const audit = db.collection('auditLogV2');
+	if (redactsName(member, retainName)) await scrubNameCopies(db, member);
+	await audit.updateMany({ workspaceId, 'actor.name': emails }, { $set: { 'actor.name': 'Former member' } });
 	const byActor = { workspaceId, 'actor.userId': { $in: actors } };
 	await audit.updateMany(byActor, {
 		$unset: { 'actor.email': '', 'actor.profileAvatar': '' },

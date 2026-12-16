@@ -154,9 +154,12 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 				return retryWebhookLater(eventId);
 			}
 
+			const linked = !account.chargebee?.subscriptionId || account.chargebee.subscriptionId === subscriptionId;
 			const resolvedSubscription = await resolveChargebeeSubscriptionForMirror(account, subscription);
 			await applyChargebeeSubscriptionMirror({ account, subscription: resolvedSubscription });
-			await syncContractEndFromChargebee(account.workspaceId, resolvedSubscription);
+			if (linked && !await syncContractEndFromChargebee(account.workspaceId, resolvedSubscription)) {
+				return retryWebhookLater(eventId);
+			}
 			await requeuePendingLinkUsageEventsForWorkspace(account.workspaceId);
 		}
 

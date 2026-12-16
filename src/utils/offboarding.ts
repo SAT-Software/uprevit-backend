@@ -37,6 +37,8 @@ export const checkTarget = async (db: Db, workspace: Workspace, job: Offboarding
 	requireSafe(!workspace.deletionJobId || job._id.equals(workspace.deletionJobId), 'Another deletion is being processed');
 	if (memberId) {
 		const member = await db.collection<User>('users').findOne({ _id: memberId, workspaceId });
+		requireSafe(job.status === 'preparing' || (member?.removedAt && member.removedAt.getTime() <= Date.now() - 3600000),
+			'Wait one hour after removal for outstanding uploads to expire');
 		requireSafe(member?.status === 'inactive' && member.removedAt && memberDigest(member) === job.target
 			&& (!member.reactivatingUntil || member.reactivatingUntil.getTime() < Date.now()),
 		'Membership changed. Cancel and request again.');

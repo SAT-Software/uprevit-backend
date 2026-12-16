@@ -29,6 +29,16 @@ export class InviteEmailConflictError extends Error {
  * Returns true when a Cognito user already exists for the email.
  * @param {string} email Email address
  */
+export const cognitoUserSub = async (email: string): Promise<string | null> => {
+	try {
+		const user = await cognito.send(new AdminGetUserCommand({ UserPoolId: process.env.USER_POOL_ID!, Username: email }));
+		return user.UserAttributes?.find((attribute) => attribute.Name === 'sub')?.Value ?? null;
+	} catch (error) {
+		if (error instanceof UserNotFoundException) return null;
+		throw error;
+	}
+};
+
 export const cognitoUserExists = async (email: string): Promise<boolean> => {
 	try {
 		await cognito.send(new AdminGetUserCommand({
