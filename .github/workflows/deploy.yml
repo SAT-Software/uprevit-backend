@@ -133,6 +133,7 @@ jobs:
       NEWSLETTER_TOKEN_SECRET_PARAM: ${{ vars.NEWSLETTER_TOKEN_SECRET_PARAM }}
       NEWSLETTER_PHYSICAL_ADDRESS: ${{ vars.NEWSLETTER_PHYSICAL_ADDRESS }}
       MONITORING_ALERT_EMAIL: ${{ vars.MONITORING_ALERT_EMAIL }}
+      OFFBOARDING_POSTHOG_PROJECT: ${{ vars.OFFBOARDING_POSTHOG_PROJECT }}
     
     permissions:
       id-token: write
@@ -237,6 +238,7 @@ jobs:
               "NewsletterTurnstileSecretParam": os.environ.get("NEWSLETTER_TURNSTILE_SECRET_PARAM", ""),
               "NewsletterTokenSecretParam": os.environ.get("NEWSLETTER_TOKEN_SECRET_PARAM", ""),
               "NewsletterPhysicalAddress": os.environ.get("NEWSLETTER_PHYSICAL_ADDRESS", ""),
+              "OffboardingPosthogProject": os.environ.get("OFFBOARDING_POSTHOG_PROJECT", ""),
           }
           always_set = {
               "MonitoringAlertEmail": os.environ.get("MONITORING_ALERT_EMAIL", ""),
