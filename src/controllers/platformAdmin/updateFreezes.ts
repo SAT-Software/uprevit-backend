@@ -24,6 +24,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 	try {
 		const operatorResult = await requirePlatformOperator(event);
 		if (!operatorResult.ok) return operatorResult.response;
+		if (!['owner', 'operator'].includes(operatorResult.context.operator.role)) return ResponseWrapper.forbidden('Read-only access');
 
 		const workspaceId = event.pathParameters?.workspaceId;
 		if (!workspaceId || !ObjectId.isValid(workspaceId)) {
@@ -79,14 +80,19 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 
 		if (endedAt) updates.endedAt = endedAt;
 		if (input.endedAt === null) unsets.endedAt = '';
+		if (input.endedAt !== undefined && endedAt?.getTime() !== workspace.endedAt?.getTime()) {
+			updates.contractUpdatedAt = now;
+			unsets['offboarding.earlyRequest'] = '';
+			updates['offboarding.revision'] = new ObjectId();
+		}
 
 		const updated = await db.collection<Workspace>('workspaces').findOneAndUpdate(
-			{ _id: workspaceObjectId },
+			{ _id: workspaceObjectId, deletionJobId: { $exists: false } },
 			{ ...(Object.keys(updates).length ? { $set: updates } : {}), ...(Object.keys(unsets).length ? { $unset: unsets } : {}) },
 			{ returnDocument: 'after' },
 		);
 
-		if (!updated) return ResponseWrapper.notFound('Workspace not found');
+		if (!updated) return ResponseWrapper.conflict('Deletion is already in progress');
 
 		const { auth } = operatorResult.context;
 		await recordPlatformAuditEvent({

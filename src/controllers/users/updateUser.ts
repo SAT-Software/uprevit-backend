@@ -70,6 +70,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			{
 				_id: new ObjectId(userRecord._id),
 				workspaceId: context.workspaceId,
+				erasureJobId: { $exists: false },
 			},
 			{
 				$set: {

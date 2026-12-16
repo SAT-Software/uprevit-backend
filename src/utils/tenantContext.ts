@@ -74,14 +74,9 @@ export const requireTenantContext = async (
 		return { ok: false, response: ResponseWrapper.forbidden(READ_ONLY_MESSAGE) };
 	}
 
-	if (!options.allowAccessFrozen) {
-		const accessCheck = await assertWorkspaceAccessAllowed(userContext.workspaceId);
-		if (!accessCheck.allowed) {
-			return {
-				ok: false,
-				response: ResponseWrapper.forbidden(accessCheck.reason),
-			};
-		}
+	const accessCheck = await assertWorkspaceAccessAllowed(userContext.workspaceId, options.allowAccessFrozen);
+	if (!accessCheck.allowed) {
+		return { ok: false, response: ResponseWrapper.forbidden(accessCheck.reason) };
 	}
 
 	return {

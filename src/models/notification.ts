@@ -16,6 +16,7 @@ export type NotificationType =
 	| 'workflow.content_changed'
 	| 'workflow.approver_replaced'
 	| 'workflow.approver_unavailable'
+	| 'workflow.initiator_removed'
 	| 'workflow.reminder'
 	| 'workflow.ready_to_complete'
 	| 'workflow.completed'

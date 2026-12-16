@@ -171,6 +171,7 @@ export const assertEmailAvailableForWorkspaceMemberInvite = async (
 	}
 
 	if (existingUser.status === 'inactive') {
+		if (existingUser.erasureJobId) throw new InviteEmailConflictError('Personal data deletion is in progress');
 		return;
 	}
 

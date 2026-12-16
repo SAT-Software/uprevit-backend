@@ -99,6 +99,10 @@ Parameters:
     Type: String
     Description: "SSM Parameter Store path (SecureString) for the PostHog Support secret API key, e.g. /uprevit/dev/support/identity-secret"
     Default: ""
+  OffboardingPosthogProject:
+    Type: String
+    Default: ""
+    Description: Numeric PostHog US project ID for verified erasure
   PosthogProjectToken:
     Type: String
     Description: "Public PostHog project token for backend error tracking; empty disables it"
@@ -703,6 +707,7 @@ Resources:
         - Statement:
             - Effect: Allow
               Action:
+                - cognito-idp:AdminGetUser
                 - cognito-idp:AdminDeleteUser
                 - cognito-idp:AdminDisableUser
                 - cognito-idp:AdminUpdateUserAttributes
@@ -2845,6 +2850,83 @@ Resources:
     Metadata:
       BuildMethod: makefile
 
+  RequestErasureFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/users/requestErasure.lambdaHandler
+      Events:
+        RequestErasure:
+          Type: Api
+          Properties:
+            Path: /users/{id}/erasure
+            Method: post
+    Metadata:
+      BuildMethod: makefile
+
+  PlatformOffboardingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/platformAdmin/offboarding.lambdaHandler
+      Events:
+        GetOffboarding:
+          Type: Api
+          Properties:
+            Path: /platform-admin/workspaces/{workspaceId}/offboarding
+            Method: get
+        ManageOffboarding:
+          Type: Api
+          Properties:
+            Path: /platform-admin/workspaces/{workspaceId}/offboarding
+            Method: post
+    Metadata:
+      BuildMethod: makefile
+
+  ProcessOffboardingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/maintenance/processOffboarding.lambdaHandler
+      Timeout: 900
+      MemorySize: 1024
+      Environment:
+        Variables:
+          SUPPORT_ATTACHMENTS_BUCKET: !Ref SupportAttachmentsBucket
+          OFFBOARDING_POSTHOG_PROJECT: !Ref OffboardingPosthogProject
+          OFFBOARDING_POSTHOG_KEY_PARAM: !Sub "/${AWS::StackName}/offboarding/posthog-key"
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/offboarding/posthog-key"
+            - Effect: Allow
+              Action:
+                - cognito-idp:AdminGetUser
+                - cognito-idp:AdminDeleteUser
+              Resource: !Sub "arn:aws:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${UserPoolId}"
+            - Effect: Allow
+              Action: s3:ListBucketVersions
+              Resource:
+                - !Sub "arn:aws:s3:::${UploadsBucket}"
+                - !Sub "arn:aws:s3:::${ExportsBucket}"
+                - !GetAtt SupportAttachmentsBucket.Arn
+            - Effect: Allow
+              Action:
+                - s3:DeleteObject
+                - s3:DeleteObjectVersion
+              Resource:
+                - !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+                - !Sub "arn:aws:s3:::${ExportsBucket}/exports/*"
+                - !Sub "${SupportAttachmentsBucket.Arn}/attachments/*"
+      Events:
+        ProcessOffboarding:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 minute)
+    Metadata:
+      BuildMethod: makefile
+
   PlatformAdminUpdateFreezesFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -3261,6 +3343,25 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: [!Ref MonitoringAlertsTopic]
       OKActions: [!Ref MonitoringAlertsTopic]
+
+  OffboardingNeedsAttentionAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasMonitoringAlerts
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-offboarding-needs-attention"
+      AlarmDescription: Review pending offboarding requests and contract deadlines in Platform admin
+      Namespace: Uprevit
+      MetricName: OffboardingNeedsAttention
+      Dimensions:
+        - Name: Stack
+          Value: !Ref AWS::StackName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref MonitoringAlertsTopic]
 
   ExportJobFailedAlarm:
     Type: AWS::CloudWatch::Alarm
