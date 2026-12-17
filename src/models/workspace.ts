@@ -25,6 +25,15 @@ export type Workspace = {
 	workspaceUsageFreeze?: WorkspaceFreeze;
 	workspaceAccessFreeze?: WorkspaceFreeze;
 	endedAt?: Date;
+	offboarding?: {
+		hold?: boolean;
+		exportStatus?: 'none' | 'requested' | 'delivered';
+		earlyRequest?: string;
+		revision: ObjectId;
+	};
+	deletionJobId?: ObjectId;
+	contractUpdatedAt?: Date;
+	contractEndSource?: 'chargebee';
 	memberListIncludeInactive?: boolean;
 	workflowPrefix?: string;
 	defaultWorkflowCompletionMode?: WorkflowCompletionMode;

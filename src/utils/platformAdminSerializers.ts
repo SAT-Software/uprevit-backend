@@ -18,11 +18,13 @@ export const serializePlatformOperator = (operator: PlatformAdmin) => ({
 });
 
 export const serializeWorkspaceListItem = (
-	workspace: Workspace & { _id: ObjectId; memberCount?: number },
+	workspace: Workspace & { _id: ObjectId; memberCount?: number; requestCount?: number },
 	billingAccount?: BillingAccount | null,
 ) => ({
 	id: workspace._id.toString(),
 	workspaceName: workspace.workspaceName,
+	offboardingRequests: workspace.requestCount ?? 0,
+	deleteBy: workspace.endedAt && new Date(workspace.endedAt.getTime() + 90 * 86400000).toISOString(),
 	companyName: workspace.companyName,
 	logo: workspace.logo || null,
 	planName: workspace.planName || null,

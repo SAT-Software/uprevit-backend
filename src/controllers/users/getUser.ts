@@ -32,6 +32,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 
 		const user = await db.collection<User>('users').findOne(
 			tenantUserIdFilter(event.pathParameters.id, context.workspaceId),
+			{ projection: { previousSubs: 0, erasureJobId: 0, reactivatingUntil: 0 } },
 		);
 
 		if (!user) {

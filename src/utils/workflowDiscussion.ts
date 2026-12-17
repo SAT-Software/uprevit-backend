@@ -94,6 +94,19 @@ export const recordAttachmentUploads = (workspaceId: ObjectId, attachments: Work
 	Promise.all(attachments.map(({ key, sizeBytes }) => recordCommittedUploadBytes({ workspaceId, uploadKey: key, sizeBytes })))
 		.catch((err) => logError('Workflow attachment usage recording failed', err, { workspaceId: workspaceId.toString() }));
 
+export const markFormerMembers = async (db: Db, workspaceId: ObjectId, items: WorkflowDiscussionItem[]) => {
+	const authors = items.flatMap((item) => [
+		item.authorSnapshot, item.addressedBySnapshot, ...(item.replies ?? []).map((reply) => reply.authorSnapshot),
+	]).filter((actor) => actor !== undefined);
+	const active = new Set((await db.collection('users').distinct('_id', {
+		workspaceId, status: 'active', _id: { $in: authors.map((author) => author.userId) },
+	})).map(String));
+	for (const author of authors) {
+		if (!active.has(String(author.userId))) Object.assign(author, { formerMember: true, email: '' });
+	}
+	return items;
+};
+
 /**
  * Adds a short-lived view `url` to every attachment, including those on replies.
  * @param {WorkflowDiscussionItem[]} items Discussion items

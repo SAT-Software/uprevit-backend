@@ -1,6 +1,6 @@
 const { MONITORING_STACK } = process.env;
 
-export type MonitoringMetric = 'ExportJobFailed' | 'UsageEventSyncFailed' | 'UsageEventManualCorrectionRequired';
+export type MonitoringMetric = 'ExportJobFailed' | 'UsageEventSyncFailed' | 'UsageEventManualCorrectionRequired' | 'OffboardingNeedsAttention';
 
 /**
  * Emits a CloudWatch count metric through Embedded Metric Format; no-op when monitoring is disabled.

@@ -30,6 +30,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 	try {
 		const operatorResult = await requirePlatformOperator(event);
 		if (!operatorResult.ok) return operatorResult.response;
+		if (!['owner', 'operator'].includes(operatorResult.context.operator.role)) return ResponseWrapper.forbidden('Read-only access');
 
 		if (!isChargebeeConfigured()) {
 			return ResponseWrapper.badRequest('Chargebee is not configured');

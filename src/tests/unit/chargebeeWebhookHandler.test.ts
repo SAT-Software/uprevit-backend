@@ -11,6 +11,7 @@ jest.mock('../../utils/billing/chargebeeWebhooks', () => ({
 	findBillingAccountByChargebeeCustomerId: jest.fn(async () => null),
 	applyChargebeeSubscriptionMirror: jest.fn(async () => undefined),
 	syncPastDueFromChargebee: jest.fn(async () => true),
+	syncContractEndFromChargebee: jest.fn(async () => true),
 }));
 
 jest.mock('../../utils/billing/usageEventChargebeeSync', () => ({

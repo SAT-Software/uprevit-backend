@@ -82,7 +82,12 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			{ $sort: { [sortField]: sortDirection, _id: 1 } },
 			{
 				$facet: {
-					items: [{ $skip: skip }, { $limit: limit }],
+					items: [{ $skip: skip }, { $limit: limit }, {
+						$lookup: {
+							from: 'offboardingJobs', localField: '_id', foreignField: 'workspaceId',
+							pipeline: [{ $project: { _id: 1 } }], as: 'openRequests',
+						},
+					}, { $set: { requestCount: { $size: '$openRequests' } } }],
 					total: [{ $count: 'count' }],
 				},
 			},
