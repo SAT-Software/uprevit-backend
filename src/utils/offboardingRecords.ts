@@ -102,7 +102,9 @@ export const planHistoryRedaction = async (db: Db, member: WithId<User>, retainN
 		const names = assignments.filter((a) => _id.equals(a.userId) && redact(a.userSnapshot.name))
 			.map((a) => a.userSnapshot.name as string);
 		if (!names.length) continue;
-		const shared = assignments.some((a) => !_id.equals(a.userId) && names.includes(a.userSnapshot.name));
+		const tokens = (name: string) => name.split(', ');
+		const shared = assignments.some((a) => !_id.equals(a.userId) && names.some((name) => name === a.userSnapshot.name
+			|| tokens(a.userSnapshot.name ?? '').includes(name) || tokens(name).includes(a.userSnapshot.name)));
 		requireSafe(!shared, 'Ambiguous approver history. Review the shared display name before erasure.');
 		updates.push({ workflowId: workflow._id, names });
 	}
@@ -119,7 +121,7 @@ const scrubWorkflowCopies = async (
 	const discussions = await db.collection('workflowDiscussion').distinct('_id', { workspaceId, 'authorSnapshot.userId': _id });
 	for (const field of ['data.repliedTo', 'data.requestedBy']) {
 		await events.updateMany({
-			workspaceId, 'data.discussionItemId': { $in: discussions }, [field]: retainName ? /@/ : { $exists: true },
+			workspaceId, 'data.discussionItemId': { $in: discussions }, [field]: retainName ? /@/ : { $type: 'string', $nin: ['', former] },
 		}, { $set: { [field]: former } });
 	}
 	for (const { workflowId, names } of plan) {
@@ -145,12 +147,13 @@ const scrubWorkflowCopies = async (
 			await db.collection('auditLogV2').updateMany({
 				workspaceId, eventKey: 'workflow.approver_replaced', 'entity.id': String(event.workflowId),
 				occurredAt: event.createdAt, changes: { $elemMatch: { path: 'assignments.userId', [side]: event.data[side].name } },
-			}, { $set: { [`changes.$.${side}`]: former, summary: 'Replaced workflow approver' } });
+			}, { $set: { [`changes.$[entry].${side}`]: former, summary: 'Replaced workflow approver' } },
+			{ arrayFilters: [{ 'entry.path': 'assignments.userId', [`entry.${side}`]: event.data[side].name }] });
 		}
 	}
 	await notices.updateMany({ workspaceId, $or: [
 		{ 'meta.removedUserId': String(_id) },
-		{ 'meta.actorUserId': String(_id), ...(retainName && { title: /@/ }) },
+		{ 'meta.actorUserId': String(_id), ...(retainName && { $or: [{ title: /@/ }, { body: /@/ }] }) },
 	] }, neutral);
 };
 
@@ -188,6 +191,22 @@ export const scrubHistory = async (
 		...(!retainName && { $set: { 'actor.name': 'Former member' } }),
 	});
 	await audit.updateMany({ ...byActor, 'actor.name': /@/ }, { $set: { 'actor.name': 'Former member' } });
+	if (!retainName || member.name.includes('@')) {
+		const ids = [_id, String(_id)];
+		const has = (value: unknown) => [value].flat().some((id) => String(id) === String(_id));
+		for await (const row of audit.find({
+			workspaceId, eventKey: { $in: ['product.owner.changed', 'product.contributor.added', 'product.contributor.removed'] },
+			$or: [{ 'changes.from': { $in: ids } }, { 'changes.to': { $in: ids } }],
+		})) {
+			const change = row.changes?.find((c: { path: string }) => ['owner_user_id', 'contributor_user_ids'].includes(c.path));
+			const target = row.eventKey === 'product.contributor.removed'
+				? has(change?.from) && !has(change?.to) : has(change?.to) && !has(change?.from);
+			if (!target) continue;
+			await audit.updateOne({ _id: row._id }, {
+				$set: { summary: String(row.summary).replace(/^(made|added|removed) .+? (the Product Owner|as a contributor)/, `$1 ${former} $2`) },
+			});
+		}
+	}
 	await audit.updateMany({ workspaceId, 'entity.type': 'user', 'entity.id': String(_id) }, {
 		$unset: { changes: '' },
 		$set: { summary: retainName && !member.name.includes('@') ? `Member event: ${member.name}` : 'Former member event' },

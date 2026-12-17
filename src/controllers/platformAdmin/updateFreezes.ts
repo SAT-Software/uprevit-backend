@@ -4,7 +4,7 @@ import { Workspace } from '../../models/workspace';
 import { getDb, withTransaction } from '../../utils/db';
 import { BILLING_ACCOUNTS_COLLECTION, type BillingAccount } from '../../models/billing';
 import { retrieveChargebeeSubscription } from '../../utils/billing/chargebeeClient';
-import { chargebeeContractEnd, isStaleChargebeeSubscriptionEvent } from '../../utils/billing/chargebeeWebhooks';
+import { buildChargebeeMirrorUpdate, chargebeeContractEnd, isStaleChargebeeSubscriptionEvent } from '../../utils/billing/chargebeeWebhooks';
 import { ResponseWrapper } from '../../utils/responseWrapper';
 import { logError } from '../../utils/logger';
 import { requirePlatformOperator } from '../../utils/platformAdminContext';
@@ -69,23 +69,33 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		const account = preview || restore || input.endedAt === null
 			? await db.collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION).findOne({ workspaceId: workspaceObjectId }) : null;
 		const subscriptionId = account?.chargebee?.subscriptionId;
+		let mirror: Partial<BillingAccount> | undefined;
+		let unchanged = false;
 		if (preview || restore) {
 			if (!account || !subscriptionId || subscriptionId !== input.chargebeeSubscriptionId) {
 				return ResponseWrapper.conflict('Subscription changed. Refresh the workspace.');
 			}
 			const subscription = await retrieveChargebeeSubscription(subscriptionId);
 			if (subscription.id !== subscriptionId || subscription.customer_id !== account.chargebee?.customerId
+				|| (account.chargebee?.resourceVersion != null && subscription.resource_version == null)
 				|| isStaleChargebeeSubscriptionEvent(account, subscription)) {
 				return ResponseWrapper.conflict('Could not verify the current subscription. Refresh and try again.');
 			}
-			const end = chargebeeContractEnd(subscription);
+			let end: Date | null | undefined;
+			try {
+				end = chargebeeContractEnd(subscription);
+			} catch {
+				end = undefined;
+			}
 			if (end === undefined) return ResponseWrapper.conflict('Chargebee has no confirmed contract status.');
 			const effective = end?.toISOString() ?? null;
 			const previous = workspace.endedAt?.toISOString() ?? null;
-			if (preview) return ResponseWrapper.success({ data: { endedAt: effective, previousEndedAt: previous, chargebeeSubscriptionId: subscriptionId } });
+			unchanged = effective === previous && (!effective || workspace.contractEndSource === 'chargebee');
+			if (preview) return ResponseWrapper.success({ data: { endedAt: effective, previousEndedAt: previous, chargebeeSubscriptionId: subscriptionId, unchanged } });
 			if (input.endedAt !== effective || input.previousEndedAt !== previous) {
 				return ResponseWrapper.conflict('Contract date changed. Review the Chargebee date again.');
 			}
+			mirror = buildChargebeeMirrorUpdate(account, subscription);
 		} else if (subscriptionId && input.endedAt === null) {
 			return ResponseWrapper.conflict('Use the Chargebee date instead of clearing a linked contract.');
 		}
@@ -112,7 +122,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 
 		if (endedAt) updates.endedAt = endedAt;
 		if (input.endedAt === null) unsets.endedAt = '';
-		if (restore || (input.endedAt !== undefined && endedAt?.getTime() !== workspace.endedAt?.getTime())) {
+		if ((restore && !unchanged) || (!restore && input.endedAt !== undefined && endedAt?.getTime() !== workspace.endedAt?.getTime())) {
 			updates.contractUpdatedAt = now;
 			if (restore && endedAt) updates.contractEndSource = 'chargebee';
 			else unsets.contractEndSource = '';
@@ -126,7 +136,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 					_id: account._id, workspaceId: workspaceObjectId,
 					'chargebee.subscriptionId': subscriptionId ?? null,
 					'chargebee.resourceVersion': account.chargebee?.resourceVersion ?? null,
-				}, { $set: { updatedAt: now } }, { session });
+				}, { $set: { ...mirror, updatedAt: now } }, { session });
 				if (!locked.matchedCount) return null;
 			}
 			return tx.collection<Workspace>('workspaces').findOneAndUpdate(

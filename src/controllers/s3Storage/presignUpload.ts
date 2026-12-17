@@ -1,6 +1,6 @@
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
 import { ObjectId } from "mongodb";
-import { AdminGetUserCommand, CognitoIdentityProviderClient } from "@aws-sdk/client-cognito-identity-provider";
+import { AdminGetUserCommand, CognitoIdentityProviderClient, UserNotFoundException } from "@aws-sdk/client-cognito-identity-provider";
 import { authenticateRequest } from "../../utils/authUtils";
 import { getAuthenticatedUserContext } from "../../utils/authenticatedUser";
 import { getDb } from "../../utils/db";
@@ -90,9 +90,12 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 
 			const caller = await cognito.send(new AdminGetUserCommand({
 				UserPoolId: process.env.USER_POOL_ID!, Username: auth.payload.username || auth.payload.sub,
-			}));
-			const attributes = new Map(caller.UserAttributes?.map(({ Name, Value }) => [Name, Value]));
-			if (!caller.Enabled || attributes.get("sub") !== auth.payload.sub || attributes.get("email_verified") !== "true"
+			})).catch((error) => {
+				if (error instanceof UserNotFoundException) return null;
+				throw error;
+			});
+			const attributes = new Map(caller?.UserAttributes?.map(({ Name, Value }) => [Name, Value]));
+			if (!caller?.Enabled || attributes.get("sub") !== auth.payload.sub || attributes.get("email_verified") !== "true"
 				|| attributes.get("custom:userId") || attributes.get("custom:workspaceId")
 				|| await (await getDb()).collection("users").findOne({ cognitoSub: auth.payload.sub })) {
 				return ResponseWrapper.forbidden("Pending uploads require a new verified account.");

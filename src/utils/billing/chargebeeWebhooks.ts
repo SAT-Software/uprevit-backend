@@ -153,8 +153,10 @@ export const resolveChargebeeSubscriptionForMirror = async (
 	account: BillingAccount,
 	subscription: ChargebeeSubscription,
 ): Promise<ChargebeeSubscription> => {
+	const missingEnd = ['cancelled', 'non_renewing'].includes(subscription.status)
+		&& !(subscription.cancelled_at ?? subscription.current_term_end);
 	if ((subscription.resource_version != null || !account.chargebee?.subscriptionId)
-		&& !isStaleChargebeeSubscriptionEvent(account, subscription)) {
+		&& !missingEnd && !isStaleChargebeeSubscriptionEvent(account, subscription)) {
 		return subscription;
 	}
 
