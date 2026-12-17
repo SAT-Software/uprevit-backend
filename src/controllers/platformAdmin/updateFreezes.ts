@@ -69,13 +69,13 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		const account = preview || restore || input.endedAt === null
 			? await db.collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION).findOne({ workspaceId: workspaceObjectId }) : null;
 		const subscriptionId = account?.chargebee?.subscriptionId;
-		let mirror: Partial<BillingAccount> | undefined;
+		let subscription: Awaited<ReturnType<typeof retrieveChargebeeSubscription>> | undefined;
 		let unchanged = false;
 		if (preview || restore) {
 			if (!account || !subscriptionId || subscriptionId !== input.chargebeeSubscriptionId) {
 				return ResponseWrapper.conflict('Subscription changed. Refresh the workspace.');
 			}
-			const subscription = await retrieveChargebeeSubscription(subscriptionId);
+			subscription = await retrieveChargebeeSubscription(subscriptionId);
 			if (subscription.id !== subscriptionId || subscription.customer_id !== account.chargebee?.customerId
 				|| (account.chargebee?.resourceVersion != null && subscription.resource_version == null)
 				|| isStaleChargebeeSubscriptionEvent(account, subscription)) {
@@ -95,7 +95,6 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			if (input.endedAt !== effective || input.previousEndedAt !== previous) {
 				return ResponseWrapper.conflict('Contract date changed. Review the Chargebee date again.');
 			}
-			mirror = buildChargebeeMirrorUpdate(account, subscription);
 		} else if (subscriptionId && input.endedAt === null) {
 			return ResponseWrapper.conflict('Use the Chargebee date instead of clearing a linked contract.');
 		}
@@ -132,12 +131,16 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 
 		const updated = await withTransaction(async (tx, session) => {
 			if (account) {
-				const locked = await tx.collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION).updateOne({
+				const lock = {
 					_id: account._id, workspaceId: workspaceObjectId,
 					'chargebee.subscriptionId': subscriptionId ?? null,
 					'chargebee.resourceVersion': account.chargebee?.resourceVersion ?? null,
-				}, { $set: { ...mirror, updatedAt: now } }, { session });
-				if (!locked.matchedCount) return null;
+				};
+				const accounts = tx.collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION);
+				const current = await accounts.findOne(lock, { session });
+				if (!current) return null;
+				const mirror = subscription ? buildChargebeeMirrorUpdate(current, subscription) : {};
+				await accounts.updateOne(lock, { $set: { ...mirror, updatedAt: now } }, { session });
 			}
 			return tx.collection<Workspace>('workspaces').findOneAndUpdate(
 				{ _id: workspaceObjectId, deletionJobId: { $exists: false }, contractUpdatedAt: workspace.contractUpdatedAt ?? { $exists: false } },
