@@ -21,6 +21,8 @@ type FreezeInput = {
 	previousEndedAt?: string | null;
 };
 
+class WorkspaceUpdateConflict extends Error {}
+
 /**
  * Updates workspace usage and access freeze flags and the date the workspace contract ended.
  * @param {APIGatewayProxyEvent} event API Gateway request event
@@ -138,18 +140,18 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 				};
 				const accounts = tx.collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION);
 				const current = await accounts.findOne(lock, { session });
-				if (!current) return null;
+				if (!current) throw new WorkspaceUpdateConflict();
 				const mirror = subscription ? buildChargebeeMirrorUpdate(current, subscription) : {};
 				await accounts.updateOne(lock, { $set: { ...mirror, updatedAt: now } }, { session });
 			}
-			return tx.collection<Workspace>('workspaces').findOneAndUpdate(
+			const result = await tx.collection<Workspace>('workspaces').findOneAndUpdate(
 				{ _id: workspaceObjectId, deletionJobId: { $exists: false }, contractUpdatedAt: workspace.contractUpdatedAt ?? { $exists: false } },
 				{ ...(Object.keys(updates).length ? { $set: updates } : {}), ...(Object.keys(unsets).length ? { $unset: unsets } : {}) },
 				{ returnDocument: 'after', session },
 			);
+			if (!result) throw new WorkspaceUpdateConflict();
+			return result;
 		});
-
-		if (!updated) return ResponseWrapper.conflict('Workspace changed or deletion started. Refresh and try again.');
 
 		const { auth } = operatorResult.context;
 		await recordPlatformAuditEvent({
@@ -173,6 +175,9 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			data: serializeWorkspaceFreezes(updated),
 		});
 	} catch (error) {
+		if (error instanceof WorkspaceUpdateConflict) {
+			return ResponseWrapper.conflict('Workspace changed or deletion started. Refresh and try again.');
+		}
 		logError('Platform admin update freezes failed', error);
 		return ResponseWrapper.internalServerError('Failed to update workspace freezes');
 	}

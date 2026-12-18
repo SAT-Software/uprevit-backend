@@ -26,6 +26,7 @@ const RETRYABLE_STATUSES: UsageEventChargebeeSyncStatus[] = [
 	'pending_link',
 	'manual_correction_required',
 ];
+const BULK_RETRY_STATUSES: UsageEventChargebeeSyncStatus[] = ['pending', 'failed', 'pending_link'];
 
 export const buildChargebeeDeduplicationId = (idempotencyKey: string): string =>
 	`evt:${createHash('sha256').update(idempotencyKey).digest('hex').slice(0, 32)}`;
@@ -292,7 +293,7 @@ export const retryPendingUsageEventsForWorkspace = async (
 		workspaceId,
 		metric: { $in: ['completed_export', 'upload_bytes'] },
 		$or: [
-			{ 'chargebeeSync.status': { $in: RETRYABLE_STATUSES } },
+			{ 'chargebeeSync.status': { $in: BULK_RETRY_STATUSES } },
 			{ chargebeeSync: { $exists: false }, occurredAt: { $gte: cutoff } },
 		],
 	}).toArray();
@@ -320,12 +321,25 @@ export const processScheduledUsageEventRetries = async (): Promise<{ retried: nu
 
 	let retried = 0;
 	for (const event of events) {
-		if (!event._id || !event.billingAccountId) continue;
+		if (!event._id) continue;
 
-		const account = await db.collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION).findOne({
+		const account = event.billingAccountId && await db.collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION).findOne({
 			_id: event.billingAccountId,
 		});
-		if (!account?._id) continue;
+		if (!account?._id) {
+			await db.collection<UsageEvent>(USAGE_EVENTS_COLLECTION).updateOne(
+				{ _id: event._id, 'chargebeeSync.status': { $in: SCHEDULED_RETRY_STATUSES } },
+				{
+					$set: {
+						'chargebeeSync.status': 'manual_correction_required',
+						'chargebeeSync.lastError': 'Billing account not found',
+						updatedAt: new Date(),
+					},
+				},
+			);
+			emitMonitoringMetric('UsageEventManualCorrectionRequired');
+			continue;
+		}
 
 		await trySyncUsageEventToChargebee({
 			event: event as UsageEvent & { _id: ObjectId },

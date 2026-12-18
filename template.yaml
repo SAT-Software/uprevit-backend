@@ -2938,6 +2938,9 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
       Events:
         PlatformAdminUpdateFreezes:
           Type: Api
