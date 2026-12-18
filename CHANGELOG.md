@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0] - 2026-12-18
+
+### Added
+
+- Added former member erasure requests and workspace offboarding with contract dates, export tracking, deletion previews and approvals.
+- Added threaded replies to workflow discussions, analytics KPI context and drill-down filters.
+- Added automatic Cognito managed login and email template sync after deployment, plus a separate refresh token rotation script.
+
+### Updated
+
+- Switched billing to monthly only, sent upload usage to Chargebee in GB and improved retries for late usage events.
+- Redesigned PDF and Excel exports and hid internal workbook metadata.
+- Updated dependencies, added dependency audits and SAM validation to pull requests, and bumped package and lockfile versions to `0.13.0`.
+
+### Fixed
+
+- Kept dashboard activity tied to the department and project at the time of each event.
+- Shared in-progress MongoDB connections across concurrent requests and improved health check diagnostics.
+
+### Removed
+
+- Removed yearly and legacy Chargebee add-on price parameters. Use the monthly seat, Approver and SSO item price IDs.
+- Removed `POST /reports/export/pdf` and `POST /reports/export/excel` in favor of queued exports at `POST /reports/exports`.
+
 ## [0.12.0] - 2026-12-01
 
 ### Added

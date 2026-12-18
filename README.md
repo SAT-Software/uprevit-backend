@@ -6,9 +6,9 @@ The main infrastructure entrypoint is `template.yaml`, and the application code 
 
 ## Current Release
 
-**0.12.0** adds workspace global search, Approver and Manager access with seat-class billing, workspace audit trail and data retention policies, saved report queries and organized report filters, the Export Jobs module, dashboard metrics, public contact and blog newsletter APIs, security hardening, and a Node.js 24 Lambda runtime upgrade.
+**0.13.0** adds former member erasure, workspace offboarding, workflow discussion replies and analytics filters. It also updates PDF and Excel exports, switches billing to monthly only and syncs Cognito login branding and emails during deployment.
 
-See [CHANGELOG.md](./CHANGELOG.md) for the full release notes. Use it with the `0.12.0` UI release.
+See [CHANGELOG.md](./CHANGELOG.md) for the full release notes. Use it with the `0.13.0` UI release.
 
 ## Environment Variables
 
@@ -105,7 +105,14 @@ Recommended release flow:
 5. Create the release tag
 6. Merge `main` back into `develop`
 
-Keep release versions aligned with `../uprevit-ui`, and merge and verify the backend before the UI. For this release, use `release/0.12.0` and create the `v0.12.0` tag after production verification. After `main` deploys, fast-forward `demo` to the same `main` commit so both environments run the same SHA.
+Keep release versions aligned with `../uprevit-ui`, and merge and verify the backend before the UI. For this release, use `release/0.13.0` and create the `v0.13.0` tag after production verification. After `main` deploys, fast-forward `demo` to the same `main` commit so both environments run the same SHA.
+
+### 0.13.0 release steps
+
+1. Before deployment, verify the monthly Chargebee catalog, webhook credentials and monthly seat, Approver and SSO item price IDs. Reconcile any annual subscriptions in Chargebee separately.
+2. Check the [offboarding configuration](./docs/offboarding.md#configuration-and-verification) and verify the deploy role can sync Cognito branding and update the pool's existing CustomMessage Lambda. Refresh token rotation is separate from deployment.
+3. After deploying the backend, verify the target database and review `npm --prefix src run migrate:billing-cadence-monthly -- --dry-run`. This migration updates billing accounts and local mirrors, not Chargebee subscriptions.
+4. If historical usage needs correction, review `npm --prefix src run requeue:chargebee-usage-sync -- --dry-run` against Chargebee records before requeuing anything. Neither script runs automatically.
 
 ### 0.12.0 release steps
 
