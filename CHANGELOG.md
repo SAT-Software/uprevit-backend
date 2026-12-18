@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Kept dashboard activity tied to the department and project at the time of each event.
 - Shared in-progress MongoDB connections across concurrent requests and improved health check diagnostics.
+- Fixed restoring a contract date from Chargebee turning off paid SSO and ignoring seat changes, and rolled back the billing update when the workspace changes during the restore.
+- Kept usage events that need manual correction out of bulk Chargebee retries, including after a subscription is linked. Retry them one at a time instead.
+- Stopped usage events without a billing account from blocking scheduled Chargebee retries; they now need manual correction.
+- Stopped workspace deletion from starting if membership changed after the preview was approved.
 
 ### Removed
 

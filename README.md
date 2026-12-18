@@ -109,10 +109,10 @@ Keep release versions aligned with `../uprevit-ui`, and merge and verify the bac
 
 ### 0.13.0 release steps
 
-1. Before deployment, verify the monthly Chargebee catalog, webhook credentials and monthly seat, Approver and SSO item price IDs. Reconcile any annual subscriptions in Chargebee separately.
+1. Before deployment, verify the monthly Chargebee catalog, webhook credentials and monthly seat, Approver and SSO item price IDs. Reconcile any annual subscriptions in Chargebee separately. Upload usage is now sent as `uploads` in GB instead of `upload_mb`, so switch the Chargebee uploads meter to the new property in the same deployment.
 2. Check the [offboarding configuration](./docs/offboarding.md#configuration-and-verification) and verify the deploy role can sync Cognito branding and update the pool's existing CustomMessage Lambda. Refresh token rotation is separate from deployment.
 3. After deploying the backend, verify the target database and review `npm --prefix src run migrate:billing-cadence-monthly -- --dry-run`. This migration updates billing accounts and local mirrors, not Chargebee subscriptions.
-4. If historical usage needs correction, review `npm --prefix src run requeue:chargebee-usage-sync -- --dry-run` against Chargebee records before requeuing anything. Neither script runs automatically.
+4. If historical usage needs correction, review `npm --prefix src run requeue:chargebee-usage-sync -- --dry-run` against Chargebee records before requeuing anything. Neither script runs automatically. Linking a subscription and the platform-admin retry-all action skip events that need manual correction; after reconciling, retry those one at a time or with the requeue script.
 
 ### 0.12.0 release steps
 
