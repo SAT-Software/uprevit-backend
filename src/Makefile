@@ -27,6 +27,7 @@ build-InviteNewUserByAdminFunction: ENTRY := controllers/onboarding/InviteNewUse
 build-OnboardAndUpdateInvitedUserFunction: ENTRY := controllers/onboarding/onboardAndUpdateInvitedUser.ts
 build-GetWorkspaceFunction: ENTRY := controllers/workspaces/getWorkspace.ts
 build-UpdateWorkspaceFunction: ENTRY := controllers/workspaces/updateWorkspace.ts
+build-WorkspaceExportFunction: ENTRY := controllers/workspaces/workspaceExport.ts
 build-CreateDepartmentFunction: ENTRY := controllers/departments/createDepartment.ts
 build-GetDepartmentFunction: ENTRY := controllers/departments/getDepartment.ts
 build-GetAllDepartmentsFunction: ENTRY := controllers/departments/getAllDepartments.ts

@@ -100,7 +100,7 @@ export const storedFiles = async (db: Db, job: OffboardingJob, members: Member[]
 	const exportIds = memberId ? await db.collection('exportJobs').distinct('_id', {
 		workspaceId, $or: [{ requestedByUserId: memberId }, { requestedBySub: { $in: loginIds(members[0]) } }],
 	}) : [];
-	for (const kind of ['products', 'reports', 'audit-logs']) {
+	for (const kind of ['products', 'reports', 'audit-logs', 'workspace']) {
 		const prefix = `exports/${kind}/${workspaceId}/`;
 		if (!memberId) await collect(exportsBucket, prefix);
 		else for (const id of exportIds) await collect(exportsBucket, `${prefix}${id}/`);
