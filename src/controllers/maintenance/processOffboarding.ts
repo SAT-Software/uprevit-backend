@@ -50,6 +50,9 @@ const start = async (job: OffboardingJob, workspace: Workspace, memberScope: str
 				$or: [{ reactivatingUntil: { $exists: false } }, { reactivatingUntil: { $lt: now } }],
 			}, { $set: { erasureJobId: _id } }, { session });
 			requireSafe(user && memberDigest(user) === job.target, 'Member changed before deletion');
+		} else {
+			const current = await db.collection<User>('users').find({ workspaceId }, { session }).sort({ _id: 1 }).toArray();
+			requireSafe(digest(current.map(memberDigest)) === memberScope, 'Membership changed. Refresh the preview and approve again.');
 		}
 		const result = await jobs(db).updateOne({ _id, status: 'queued', startedAt: { $exists: false } },
 			{ $set: { startedAt: now, memberScope } }, { session });
