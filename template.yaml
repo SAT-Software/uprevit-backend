@@ -1957,6 +1957,12 @@ Resources:
                 StringLike:
                   s3:prefix: "uploads/*"
             - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !Sub "arn:aws:s3:::${ExportsBucket}"
+              Condition:
+                StringLike:
+                  s3:prefix: "exports/workspace/*"
+            - Effect: Allow
               Action:
                 - s3:PutObject
                 - s3:GetObject

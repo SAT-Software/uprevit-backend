@@ -25,7 +25,7 @@ import { generateReportsPDFExport } from '../../utils/reports/exportReportsPDF';
 import { buildExportPipeline } from '../../utils/reports/queryBuilder';
 import { uploadExportObjectByKey } from '../../utils/s3-storage';
 import { withTelemetry } from '../../utils/telemetry';
-import { processWorkspaceExportStep } from '../../utils/workspaceExport';
+import { cleanWorkspaceExport, OversizedWorkspaceUpload, processWorkspaceExportStep } from '../../utils/workspaceExport';
 
 const EXPORTS_PREFIX = (process.env.EXPORTS_PREFIX || 'exports').replace(/^\/+|\/+$/g, '');
 const DEFAULT_MAX_RECEIVE_COUNT = 4;
@@ -104,7 +104,7 @@ const toFailureMessage = (error: unknown): string => {
 };
 
 const isNonRetryableError = (error: unknown): boolean => {
-	if (error instanceof NonRetryableExportJobError) return true;
+	if (error instanceof NonRetryableExportJobError || error instanceof OversizedWorkspaceUpload) return true;
 
 	if (!error || typeof error !== 'object') return false;
 
@@ -395,7 +395,8 @@ export const lambdaHandler = withTelemetry(async (event: SQSEvent): Promise<SQSB
 
 			if (parsedMessage?.jobId && shouldStopRetry && ObjectId.isValid(parsedMessage.jobId)) {
 				const failedJobId = new ObjectId(parsedMessage.jobId);
-				await markExportJobFailed({ jobId: failedJobId, errorMessage: toFailureMessage(error) });
+				const failed = await markExportJobFailed({ jobId: failedJobId, errorMessage: toFailureMessage(error) });
+				if (failed?.target === 'workspace') await cleanWorkspaceExport(failed);
 				await recordUsageForCompletedExportJob(failedJobId).catch((billingError) => {
 					logError('Failed to bill completed export job', billingError, { jobId: parsedMessage?.jobId });
 				});

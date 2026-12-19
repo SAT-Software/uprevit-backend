@@ -1,5 +1,6 @@
 import { once } from 'node:events';
 import { PassThrough, Readable } from 'node:stream';
+import { json } from 'node:stream/consumers';
 import archiver from 'archiver';
 import { MongoServerError, ObjectId } from 'mongodb';
 import { PDFDocument } from 'pdf-lib';
@@ -8,6 +9,7 @@ import {
 	EXPORT_JOB_COLLECTION,
 	type ExportJob,
 	type ExportJobDocument,
+	type WorkspaceArchive,
 	type WorkspaceExportStage,
 	type WorkspaceExportState,
 } from '../models/exportJob';
@@ -30,7 +32,7 @@ import {
 	deleteExportObjects,
 	getExportObjectStream,
 	getUploadObjectStream,
-	listUploadKeys,
+	listWorkspaceObjects,
 	streamExportObjectToKey,
 	uploadExportObjectByKey,
 } from './s3-storage';
@@ -40,13 +42,18 @@ const PRODUCT_BATCH_SIZE = 50;
 const STEP_LEASE_MS = 16 * 60 * 1000;
 const STALE_WORKSPACE_EXPORT_MS = 2 * 60 * 60 * 1000;
 const PROGRESS_EVERY = 25;
+const ARCHIVE_UPLOAD_BYTES = 5 * 1024 ** 3;
+const ARCHIVE_UPLOAD_COUNT = 1000;
+const OVERSIZED_UPLOAD = 'An individual upload exceeds the 10 GB automatic export limit. Contact support for help exporting this workspace.';
 const DOWNLOAD_URL_TTL_SECONDS = 15 * 60;
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 export class WorkspaceExportConflict extends Error {}
 
 type Part = { key: string; path: string };
-type StepResult = { next: string; stage?: WorkspaceExportStage; processed?: number; total?: number; parts?: Part[]; warnings?: string[]; archive?: { s3Key: string; fileName: string } };
+type StepResult = { next: string; stage?: WorkspaceExportStage; processed?: number; total?: number; parts?: Part[]; warnings?: string[]; archives?: WorkspaceArchive[] };
+type UploadEntry = Part & { etag?: string };
+export class OversizedWorkspaceUpload extends Error {}
 
 const jobs = async () => (await getDb()).collection<ExportJob>(EXPORT_JOB_COLLECTION);
 const latestProducts = (workspaceId: ObjectId) => ({ workspace_id: workspaceId, is_latest: true });
@@ -170,7 +177,7 @@ const exportAuditLog = async (job: ExportJobDocument): Promise<StepResult> => {
 	const key = `${jobPrefix(job)}/parts/${path}`;
 	await streamExportObjectToKey({ key, body: Readable.from(streamAuditLogCsv(job.workspaceId)), contentType: 'text/csv; charset=utf-8' });
 	const part = { key, path };
-	return { next: 'archive', stage: 'uploads', processed: 0, total: 0, parts: [part] };
+	return { next: 'plan', stage: 'uploads', processed: 0, total: 0, parts: [part] };
 };
 
 const safeZipPath = (path: string) => path.split('/').map((segment) => (/^\.*$/.test(segment.trim()) ? '_' : segment)).join('/');
@@ -199,14 +206,14 @@ const uploadPaths = async (workspaceId: ObjectId, keys: string[]): Promise<Map<s
 	const root = `uploads/${workspaceId.toString()}/`;
 	const used = new Set<string>();
 	return new Map(keys.map((key) => {
-		const path = named.has(key) ? `uploads/source-files/${named.get(key)}` : `uploads/${key.slice(root.length)}`;
+		const path = named.has(key) ? `uploads/source-files/${named.get(key)}` : `uploads/${key.slice(root.length).replace(/\\/g, '_')}`;
 		return [key, uniquePath(used, path)];
 	}));
 };
 
 const updateProgress = async (job: ExportJobDocument, stage: WorkspaceExportStage, processed: number, total: number) => {
 	await (await jobs()).updateOne(
-		{ _id: job._id, 'workspaceExport.cursor': 'archive' },
+		{ _id: job._id, 'workspaceExport.cursor': job.workspaceExport!.cursor },
 		{ $set: { 'workspaceExport.stage': stage, 'workspaceExport.processed': processed, 'workspaceExport.total': total, updatedAt: new Date() } },
 	);
 };
@@ -235,13 +242,45 @@ const markDelivered = async (workspaceId: ObjectId) => {
 	);
 };
 
-const buildArchive = async (job: ExportJobDocument): Promise<StepResult> => {
-	const state = job.workspaceExport!;
-	const keys = await listUploadKeys(`uploads/${job.workspaceId.toString()}/`);
-	const paths = await uploadPaths(job.workspaceId, keys);
+const planArchives = async (job: ExportJobDocument): Promise<StepResult> => {
+	const uploads = await listWorkspaceObjects(`uploads/${job.workspaceId}/`, 'uploads');
+	if (uploads.some(({ size }) => size > 2 * ARCHIVE_UPLOAD_BYTES)) throw new OversizedWorkspaceUpload(OVERSIZED_UPLOAD);
+	const paths = await uploadPaths(job.workspaceId, uploads.map(({ key }) => key));
 	const workspaceName = await getExportWorkspaceName(job.workspaceId);
-	const fileName = `${safeName(workspaceName)}_Export_${new Date().toISOString().slice(0, 10)}.zip`;
-	const s3Key = `${jobPrefix(job)}/${fileName}`;
+	const base = `${safeName(workspaceName)}_Export_${job.createdAt.toISOString().slice(0, 10)}`;
+	const groups: UploadEntry[][] = [[]];
+	let bytes = 0;
+	for (const { key, size, etag } of uploads) {
+		const current = groups[groups.length - 1];
+		if (current.length >= ARCHIVE_UPLOAD_COUNT || bytes + size > ARCHIVE_UPLOAD_BYTES) {
+			groups.push([]);
+			bytes = 0;
+		}
+		groups[groups.length - 1].push({ key, path: paths.get(key)!, etag });
+		bytes += size;
+	}
+	if (groups.length > 1 && groups[0].length) groups.unshift([]);
+	const archives: WorkspaceArchive[] = [];
+	let start = 0;
+	for (const [index, group] of groups.entries()) {
+		const suffix = groups.length === 1 ? '' : index === 0 ? '_Reports' : `_Uploads_${pad(index)}`;
+		const fileName = `${base}${suffix}.zip`;
+		const archive: WorkspaceArchive = { fileName, s3Key: `${jobPrefix(job)}/${fileName}`, start };
+		if (group.length) {
+			archive.manifestKey = `${jobPrefix(job)}/parts/uploads-${index}.json`;
+			await uploadExportObjectByKey({ key: archive.manifestKey, body: Buffer.from(JSON.stringify(group)), contentType: 'application/json' });
+		}
+		archives.push(archive);
+		start += group.length;
+	}
+	return { next: 'archive:0', archives, total: uploads.length, processed: 0, stage: 'uploads' };
+};
+
+const buildArchive = async (job: ExportJobDocument, index: number): Promise<StepResult> => {
+	const state = job.workspaceExport!;
+	const archives = state.archives!;
+	const { s3Key, manifestKey, start } = archives[index];
+	const uploads = manifestKey ? await json(await getExportObjectStream(manifestKey)) as UploadEntry[] : [];
 
 	const archive = archiver('zip', { zlib: { level: 6 } });
 	const body = archive.pipe(new PassThrough());
@@ -254,18 +293,36 @@ const buildArchive = async (job: ExportJobDocument): Promise<StepResult> => {
 		await Promise.race([added, uploaded]);
 	};
 
-	for (const part of state.parts) await add(await getExportObjectStream(part.key), part.path);
-	if (state.warnings?.length) await add(Buffer.from(`${state.warnings.join('\n')}\n`), 'export-notes.txt');
-	await updateProgress(job, 'uploads', 0, keys.length);
-	for (const [index, key] of keys.entries()) {
-		await add(await getUploadObjectStream(key), paths.get(key)!, true);
-		if ((index + 1) % PROGRESS_EVERY === 0) await updateProgress(job, 'uploads', index + 1, keys.length);
+	try {
+		if (index === 0) {
+			for (const part of state.parts) await add(await getExportObjectStream(part.key), part.path);
+			if (state.warnings?.length) await add(Buffer.from(`${state.warnings.join('\n')}\n`), 'export-notes.txt');
+		}
+		for (const [position, { key, path, etag }] of uploads.entries()) {
+			if (!key.startsWith(`uploads/${job.workspaceId}/`)) throw new Error('Invalid workspace upload');
+			await add(await getUploadObjectStream(key, etag), path, true);
+			if ((position + 1) % PROGRESS_EVERY === 0) await updateProgress(job, 'uploads', start + position + 1, state.total);
+		}
+		await archive.finalize();
+		await uploaded;
+	} catch (error) {
+		archive.abort();
+		body.destroy(error as Error);
+		await uploaded.catch(() => undefined);
+		throw error;
 	}
-	await updateProgress(job, 'archive', keys.length, keys.length);
-	await archive.finalize();
-	await uploaded;
+	const last = index === archives.length - 1;
+	return { next: last ? 'deliver' : `archive:${index + 1}`, stage: last ? 'archive' : 'uploads', processed: start + uploads.length };
+};
 
-	return { next: 'deliver', archive: { s3Key, fileName } };
+export const cleanWorkspaceExport = async (job: ExportJobDocument) => {
+	const prefix = `${jobPrefix(job)}/${job.status === 'completed' ? 'parts/' : ''}`;
+	try {
+		const objects = await listWorkspaceObjects(prefix, 'exports');
+		await deleteExportObjects(objects.map(({ key }) => key));
+	} catch (error) {
+		logWarn('Failed to clean up workspace export parts', { jobId: job._id.toString(), error: String(error) });
+	}
 };
 
 const deliverArchive = async (job: ExportJobDocument) => {
@@ -280,10 +337,9 @@ const deliverArchive = async (job: ExportJobDocument) => {
 		if (!completed) return;
 		job = completed;
 	}
+	await cleanWorkspaceExport(job);
 	await notifyReady(job, job.expiresAt);
 	await (await jobs()).updateOne({ _id: job._id }, { $unset: { 'workspaceExport.notificationPending': '', 'workspaceExport.leaseUntil': '' } });
-	await deleteExportObjects(job.workspaceExport!.parts.map((part) => part.key))
-		.catch((error) => logWarn('Failed to clean up workspace export parts', { jobId: job._id.toString(), error: String(error) }));
 	logInfo('Workspace export completed', { jobId: job._id.toString() });
 };
 
@@ -292,7 +348,8 @@ const runStep = (job: ExportJobDocument, cursor: string): Promise<StepResult> =>
 	if (cursor === 'projects') return exportProjects(job);
 	if (cursor.startsWith('products:')) return exportProductBatch(job, cursor.slice('products:'.length));
 	if (cursor === 'audit_log') return exportAuditLog(job);
-	if (cursor === 'archive') return buildArchive(job);
+	if (cursor === 'plan' || cursor === 'archive') return planArchives(job);
+	if (cursor.startsWith('archive:')) return buildArchive(job, Number(cursor.slice('archive:'.length)));
 	throw new Error(`Unknown workspace export step: ${cursor}`);
 };
 
@@ -342,7 +399,8 @@ const advanceStep = async (job: ExportJobDocument, cursor: string, result: StepR
 			$set: {
 				'workspaceExport.cursor': result.next,
 				'workspaceExport.pendingFrom': cursor,
-				...(result.archive ? { ...result.archive, 'workspaceExport.notificationPending': true } : {}),
+				...(result.archives ? { 'workspaceExport.archives': result.archives, fileName: result.archives[0].fileName, s3Key: result.archives[0].s3Key } : {}),
+				...(result.next === 'deliver' ? { 'workspaceExport.notificationPending': true } : {}),
 				...(result.stage ? { 'workspaceExport.stage': result.stage } : {}),
 				...(result.processed !== undefined ? { 'workspaceExport.processed': result.processed } : {}),
 				...(result.total !== undefined ? { 'workspaceExport.total': result.total } : {}),
@@ -451,6 +509,8 @@ export type WorkspaceExportSummary = {
 	fileName?: string;
 	warnings: number;
 	downloadUrl?: string;
+	downloads?: Array<{ fileName: string; downloadUrl: string }>;
+	errorMessage?: string;
 };
 
 /**
@@ -464,6 +524,10 @@ export const getLatestWorkspaceExport = async (workspaceId: ObjectId): Promise<W
 	if (!job || !state) return null;
 	const downloadable = job.status === 'completed' && job.s3Key && job.expiresAt.getTime() > Date.now();
 	const stale = job.activeWorkspaceExport && job.updatedAt.getTime() < Date.now() - STALE_WORKSPACE_EXPORT_MS;
+	const archives = state.archives ?? [{ s3Key: job.s3Key!, fileName: job.fileName! }];
+	const downloads = downloadable ? await Promise.all(archives.map(async ({ s3Key, fileName }) => ({
+		fileName, downloadUrl: await createExportPresignedGetUrl(s3Key, fileName, DOWNLOAD_URL_TTL_SECONDS),
+	}))) : [];
 	return {
 		jobId: job._id.toString(),
 		status: stale ? 'failed' : job.status,
@@ -477,6 +541,7 @@ export const getLatestWorkspaceExport = async (workspaceId: ObjectId): Promise<W
 		expiresAt: job.expiresAt.toISOString(),
 		...(job.fileName ? { fileName: job.fileName } : {}),
 		warnings: state.warnings?.length ?? 0,
-		...(downloadable ? { downloadUrl: await createExportPresignedGetUrl(job.s3Key!, job.fileName, DOWNLOAD_URL_TTL_SECONDS) } : {}),
+		...(downloads.length ? { downloads, downloadUrl: downloads[0].downloadUrl } : {}),
+		...(job.errorMessage === OVERSIZED_UPLOAD ? { errorMessage: job.errorMessage } : {}),
 	};
 };

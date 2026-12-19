@@ -310,26 +310,29 @@ export const getExportObjectStream = async (key: string): Promise<Readable> => {
 
 export const deleteExportObjects = async (keys: string[]): Promise<void> => {
 	for (let index = 0; index < keys.length; index += 1000) {
-		await client.send(new DeleteObjectsCommand({
+		const result = await client.send(new DeleteObjectsCommand({
 			Bucket: exportsBucket,
 			Delete: { Objects: keys.slice(index, index + 1000).map((Key) => ({ Key })), Quiet: true },
 		}));
+		if (result.Errors?.length) throw new Error("Could not remove all export files");
 	}
 };
 
-export const listUploadKeys = async (prefix: string): Promise<string[]> => {
-	const keys: string[] = [];
+export const listWorkspaceObjects = async (prefix: string, bucket: "uploads" | "exports") => {
+	const objects: Array<{ key: string; size: number; etag?: string }> = [];
 	let token: string | undefined;
 	do {
-		const page = await client.send(new ListObjectsV2Command({ Bucket: uploadsBucket, Prefix: prefix, ContinuationToken: token }));
-		keys.push(...(page.Contents ?? []).flatMap((item) => (item.Key && !item.Key.endsWith("/") ? [item.Key] : [])));
+		const page = await client.send(new ListObjectsV2Command({ Bucket: bucket === "uploads" ? uploadsBucket : exportsBucket, Prefix: prefix, ContinuationToken: token }));
+		for (const item of page.Contents ?? []) {
+			if (item.Key && !item.Key.endsWith("/")) objects.push({ key: item.Key, size: item.Size ?? 0, etag: item.ETag });
+		}
 		token = page.IsTruncated ? page.NextContinuationToken : undefined;
 	} while (token);
-	return keys;
+	return objects;
 };
 
-export const getUploadObjectStream = async (key: string): Promise<Readable> => {
-	const object = await client.send(new GetObjectCommand({ Bucket: uploadsBucket, Key: key }));
+export const getUploadObjectStream = async (key: string, etag?: string): Promise<Readable> => {
+	const object = await client.send(new GetObjectCommand({ Bucket: uploadsBucket, Key: key, IfMatch: etag }));
 	return object.Body as Readable;
 };
 

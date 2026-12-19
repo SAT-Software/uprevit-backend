@@ -23,6 +23,13 @@ export type ExportJobTarget = typeof EXPORT_JOB_TARGETS[number];
 export const WORKSPACE_EXPORT_STAGES = ['departments', 'projects', 'products', 'audit_log', 'uploads', 'archive'] as const;
 export type WorkspaceExportStage = typeof WORKSPACE_EXPORT_STAGES[number];
 
+export type WorkspaceArchive = {
+	s3Key: string;
+	fileName: string;
+	manifestKey?: string;
+	start: number;
+};
+
 export type WorkspaceExportState = {
 	cursor: string;
 	pendingFrom?: string;
@@ -33,6 +40,7 @@ export type WorkspaceExportState = {
 	total: number;
 	productsTotal: number;
 	parts: Array<{ key: string; path: string }>;
+	archives?: WorkspaceArchive[];
 	warnings?: string[];
 	requestedBy: 'workspace_admin' | 'platform_admin';
 	notifyEmail?: string;
