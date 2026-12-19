@@ -221,9 +221,13 @@ export const headUploadObject = async (key: string) => {
 /**
  * Sums the size of every stored version under a workspace's uploads prefix, including old versions of edited or deleted files.
  * @param {string | ObjectId} workspaceId Workspace id
+ * @param {Function} onLatest Receives current objects for matching outstanding upload grants
  * @return {Promise<number>} Stored bytes
  */
-export const sumStoredUploadBytes = async (workspaceId: string | ObjectId): Promise<number> => {
+export const sumStoredUploadBytes = async (
+	workspaceId: string | ObjectId,
+	onLatest?: (key: string, sizeBytes: number, lastModified?: Date) => void,
+): Promise<number> => {
 	let totalBytes = 0;
 	let keyMarker: string | undefined;
 	let versionIdMarker: string | undefined;
@@ -237,6 +241,7 @@ export const sumStoredUploadBytes = async (workspaceId: string | ObjectId): Prom
 		}));
 		for (const version of page.Versions ?? []) {
 			totalBytes += version.Size ?? 0;
+			if (version.IsLatest && version.Key) onLatest?.(version.Key, version.Size ?? 0, version.LastModified);
 		}
 		keyMarker = page.IsTruncated ? page.NextKeyMarker : undefined;
 		versionIdMarker = page.IsTruncated ? page.NextVersionIdMarker : undefined;

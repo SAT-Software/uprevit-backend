@@ -1,6 +1,6 @@
 import { MongoClient, ServerApiVersion } from 'mongodb';
 import { USAGE_EVENTS_COLLECTION, type UsageEvent } from '../models/billing';
-import { CHARGEBEE_USAGE_METRICS } from '../utils/billing/usageEventChargebeeSync';
+import { CHARGEBEE_USAGE_WINDOW_MS } from '../utils/billing/usageEventChargebeeSync';
 
 /**
  * Requeues completed exports and daily storage readings that ran out of automatic Chargebee retries.
@@ -20,7 +20,10 @@ const main = async () => {
 	try {
 		const collection = client.db(DB_NAME).collection<UsageEvent>(USAGE_EVENTS_COLLECTION);
 		const filter = {
-			'metric': { $in: CHARGEBEE_USAGE_METRICS },
+			$or: [
+				{ metric: 'completed_export' as const },
+				{ metric: 'stored_bytes' as const, occurredAt: { $gt: new Date(Date.now() - CHARGEBEE_USAGE_WINDOW_MS) } },
+			],
 			'chargebeeSync.status': 'manual_correction_required' as const,
 		};
 

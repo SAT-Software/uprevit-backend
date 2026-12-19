@@ -48,6 +48,7 @@ describe('storage snapshots', () => {
 	});
 
 	afterEach(() => {
+		jest.useRealTimers();
 		global.fetch = originalFetch;
 		delete process.env.CHARGEBEE_SITE;
 		delete process.env.CHARGEBEE_API_KEY;
@@ -88,6 +89,7 @@ describe('storage snapshots', () => {
 			collection: (name: string) => {
 				if (name === 'billingAccounts') return { find: accountsFind };
 				if (name === 'usageEvents') return { find: eventsFind };
+				if (name === 'uploadGrants') return { find: () => ({ toArray: async () => [] }) };
 				if (name === 'workspaces') return { find: workspacesFind };
 				throw new Error(`Unexpected collection ${name}`);
 			},
@@ -116,8 +118,8 @@ describe('storage snapshots', () => {
 		});
 		expect(accountsFind).toHaveBeenCalledWith({ status: { $ne: 'cancelled' } });
 		expect(s3Storage.sumStoredUploadBytes).toHaveBeenCalledTimes(3);
-		expect(s3Storage.sumStoredUploadBytes).toHaveBeenCalledWith(activeWorkspaceId);
-		expect(s3Storage.sumStoredUploadBytes).toHaveBeenCalledWith(pausedWorkspaceId);
+		expect(s3Storage.sumStoredUploadBytes).toHaveBeenCalledWith(activeWorkspaceId, expect.any(Function));
+		expect(s3Storage.sumStoredUploadBytes).toHaveBeenCalledWith(pausedWorkspaceId, expect.any(Function));
 
 		expect(recordUsageSpy).toHaveBeenCalledWith(expect.objectContaining({
 			workspaceId: activeWorkspaceId,
@@ -190,6 +192,7 @@ describe('storage snapshots', () => {
 					return { find: () => ({ toArray: jest.fn(async () => [failingAccount, workingAccount]) }) };
 				}
 				if (name === 'usageEvents') return { find: () => ({ toArray: jest.fn(async () => []) }) };
+				if (name === 'uploadGrants') return { find: () => ({ toArray: async () => [] }) };
 				if (name === 'workspaces') {
 					return { find: () => ({ toArray: jest.fn(async () => [{ _id: failingWorkspaceId }, { _id: workingWorkspaceId }]) }) };
 				}
@@ -297,7 +300,9 @@ describe('storage snapshots', () => {
 		});
 
 		const gib = 1024 * 1024 * 1024;
+		jest.useFakeTimers();
 		for (let day = 1; day <= 30; day += 1) {
+			jest.setSystemTime(Date.UTC(2026, 5, day, 0, 15));
 			const storedBytes = (day <= 10 ? 120 : day <= 20 ? 180 : 60) * gib;
 			await recordStorageSnapshot({
 				workspaceId,
@@ -327,6 +332,7 @@ describe('storage snapshots', () => {
 		expect(fetchMock).toHaveBeenCalledTimes(30);
 		expect(insertOne).toHaveBeenCalledTimes(31);
 
+		jest.setSystemTime(Date.UTC(2026, 6, 1, 0, 15));
 		await recordStorageSnapshot({
 			workspaceId,
 			account: julyAccount as any,

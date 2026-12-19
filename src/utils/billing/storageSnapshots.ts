@@ -9,6 +9,7 @@ import { getDb } from '../db';
 import { logError } from '../logger';
 import { sumStoredUploadBytes } from '../s3-storage';
 import { resolveUsagePeriod } from './billingPeriod';
+import { UPLOAD_GRANTS_COLLECTION, type UploadGrant } from './uploadGrants';
 import { recordUsageEvent } from './usageRecording';
 import { buildChargebeeDeduplicationId, trySyncUsageEventToChargebee } from './usageEventChargebeeSync';
 
@@ -27,11 +28,13 @@ export const recordStorageSnapshot = async ({
 	workspaceId,
 	account,
 	storedBytes,
+	coveredUploads,
 	now = new Date(),
 }: {
 	workspaceId: ObjectId;
 	account: BillingAccount & { _id: ObjectId };
 	storedBytes: number;
+	coveredUploads?: UsageEvent['coveredUploads'];
 	now?: Date;
 }): Promise<UsageEvent | null> => {
 	const dayKey = storageSnapshotDayKey(now);
@@ -44,6 +47,7 @@ export const recordStorageSnapshot = async ({
 		billingAccountId: account._id,
 		metric: 'stored_bytes',
 		quantity: storedBytes,
+		coveredUploads,
 		unit: 'bytes',
 		source: 'storage_snapshot',
 		sourceId: dayKey,
@@ -129,11 +133,23 @@ export const reportStoredStorageUsage = async (now = new Date()): Promise<Storag
 		}
 
 		try {
-			const storedBytes = await sumStoredUploadBytes(account.workspaceId);
+			const grants = await db.collection<UploadGrant>(UPLOAD_GRANTS_COLLECTION).find(
+				{ workspaceId: account.workspaceId },
+				{ projection: { key: 1 } },
+			).toArray();
+			const grantKeys = new Set(grants.map(({ key }) => key));
+			const coveredUploads: NonNullable<UsageEvent['coveredUploads']> = [];
+			const scanStart = Math.floor(now.getTime() / 1000) * 1000;
+			const storedBytes = await sumStoredUploadBytes(account.workspaceId, (key, sizeBytes, lastModified) => {
+				if (grantKeys.has(key) || (lastModified && lastModified.getTime() >= scanStart)) {
+					coveredUploads.push({ key, sizeBytes });
+				}
+			});
 			const event = await recordStorageSnapshot({
 				workspaceId: account.workspaceId,
 				account: account as BillingAccount & { _id: ObjectId },
 				storedBytes,
+				coveredUploads,
 				now,
 			});
 			if (event) result.recorded += 1;

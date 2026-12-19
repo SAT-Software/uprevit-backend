@@ -7,7 +7,7 @@ import { resolveEffectiveLimits } from './effectiveLimits';
 import { bytesToGb, gbToBytes, resolveUsagePeriod } from './billingPeriod';
 import { countActiveExportJobs } from '../exportJobs';
 import { logError } from '../logger';
-import { aggregateUsageForPeriod, countActiveSeatsByClass, sumCurrentStoredBytes, type SeatClass } from './usageRecording';
+import { aggregateUsageForPeriod, countActiveSeatsByClass, getCurrentStorageUsage, type SeatClass } from './usageRecording';
 
 export const MAX_INVITES_PER_DAY = 100;
 
@@ -154,7 +154,11 @@ export const checkMetricLimit = async (
 		used = usage.exports + pendingExports;
 		limit = limits.exports;
 	} else {
-		used = await sumCurrentStoredBytes(workspaceId) + await sumPendingUploadGrantBytes(workspaceId, committingUploadKeys);
+		const { storedBytes, coveredUploads } = await getCurrentStorageUsage(workspaceId);
+		const excludedKeys = [...committingUploadKeys, ...coveredUploads.keys()];
+		used = storedBytes + await sumPendingUploadGrantBytes(workspaceId, excludedKeys);
+		const alreadyStored = committingUploadKeys.reduce((total, key) => total + (coveredUploads.get(key) ?? 0), 0);
+		additionalQuantity = Math.max(0, additionalQuantity - alreadyStored);
 		limit = gbToBytes(limits.uploadGb);
 	}
 

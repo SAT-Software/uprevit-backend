@@ -159,6 +159,21 @@ export const trySyncUsageEventToChargebee = async ({
 	const subscriptionId = account.chargebee?.subscriptionId?.trim();
 	const previousAttempts = event.chargebeeSync?.attempts ?? 0;
 	const now = new Date();
+	if (event.metric === 'stored_bytes' && !isWithinChargebeeWindow(event.occurredAt, now)) {
+		await updateChargebeeSync({
+			eventId: event._id,
+			chargebeeSync: {
+				status: 'manual_correction_required',
+				deduplicationId,
+				attempts: previousAttempts,
+				usageTimestamp: event.occurredAt,
+				lastAttemptAt: now,
+				lastError: 'Storage reading is outside the 12-hour ingest window. Reconcile the original billing period in Chargebee.',
+			},
+		});
+		emitMonitoringMetric('UsageEventManualCorrectionRequired');
+		return;
+	}
 	const usageTimestamp = resolveUsageTimestamp(event, now);
 
 	if (!subscriptionId) {
