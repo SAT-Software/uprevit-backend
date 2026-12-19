@@ -933,6 +933,45 @@ Resources:
     Metadata:
       BuildMethod: makefile
 
+  WorkspaceExportFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/workspaces/workspaceExport.lambdaHandler
+      Environment:
+        Variables:
+          EXPORT_JOB_QUEUE_URL: !If [HasExportJobQueueUrl, !Ref ExportJobQueueUrl, !Ref ProductExportJobQueue]
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - sqs:SendMessage
+              Resource: !If
+                - HasExportJobQueueUrl
+                - !Sub
+                  - arn:${AWS::Partition}:sqs:${QueueRegion}:${QueueAccountId}:${QueueName}
+                  - QueueRegion: !Select [1, !Split [".", !Select [2, !Split ["/", !Ref ExportJobQueueUrl]]]]
+                    QueueAccountId: !Select [3, !Split ["/", !Ref ExportJobQueueUrl]]
+                    QueueName: !Select [4, !Split ["/", !Ref ExportJobQueueUrl]]
+                - !GetAtt ProductExportJobQueue.Arn
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:aws:s3:::${ExportsBucket}/exports/workspace/*"
+      Events:
+        GetWorkspaceExport:
+          Type: Api
+          Properties:
+            Path: /workspace/export
+            Method: get
+        StartWorkspaceExport:
+          Type: Api
+          Properties:
+            Path: /workspace/export
+            Method: post
+    Metadata:
+      BuildMethod: makefile
+
   # ──────────────────────────────────────────────────────────────────────────
   # DEPARTMENTS
   # ──────────────────────────────────────────────────────────────────────────
@@ -1889,6 +1928,7 @@ Resources:
           EXPORT_JOB_MAX_RECEIVE_COUNT: 5
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          EXPORT_JOB_QUEUE_URL: !If [HasExportJobQueueUrl, !Ref ExportJobQueueUrl, !Ref ProductExportJobQueue]
       Policies:
         - Statement:
             - Effect: Allow
@@ -1900,15 +1940,48 @@ Resources:
               Resource: !GetAtt ProductExportJobQueue.Arn
             - Effect: Allow
               Action:
+                - sqs:SendMessage
+              Resource: !If
+                - HasExportJobQueueUrl
+                - !Sub
+                  - arn:${AWS::Partition}:sqs:${QueueRegion}:${QueueAccountId}:${QueueName}
+                  - QueueRegion: !Select [1, !Split [".", !Select [2, !Split ["/", !Ref ExportJobQueueUrl]]]]
+                    QueueAccountId: !Select [3, !Split ["/", !Ref ExportJobQueueUrl]]
+                    QueueName: !Select [4, !Split ["/", !Ref ExportJobQueueUrl]]
+                - !GetAtt ProductExportJobQueue.Arn
+            - Effect: Allow
+              Action:
                 - s3:GetObject
               Resource:
                 - !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
                 - !Sub "arn:aws:s3:::${StandardSymbolsBucket}/*"
             - Effect: Allow
               Action:
+                - s3:ListBucket
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}"
+              Condition:
+                StringLike:
+                  s3:prefix: "uploads/*"
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !Sub "arn:aws:s3:::${ExportsBucket}"
+              Condition:
+                StringLike:
+                  s3:prefix: "exports/workspace/*"
+            - Effect: Allow
+              Action:
                 - s3:PutObject
                 - s3:GetObject
               Resource: !Sub "arn:aws:s3:::${ExportsBucket}/*"
+            - Effect: Allow
+              Action:
+                - s3:DeleteObject
+                - s3:AbortMultipartUpload
+              Resource: !Sub "arn:aws:s3:::${ExportsBucket}/exports/workspace/*"
+            - Effect: Allow
+              Action:
+                - ses:SendEmail
+              Resource: !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*"
       Events:
         ProductExportQueueEvent:
           Type: SQS
@@ -2904,6 +2977,26 @@ Resources:
     Properties:
       CodeUri: src/
       Handler: controllers/platformAdmin/offboarding.lambdaHandler
+      Environment:
+        Variables:
+          EXPORT_JOB_QUEUE_URL: !If [HasExportJobQueueUrl, !Ref ExportJobQueueUrl, !Ref ProductExportJobQueue]
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - sqs:SendMessage
+              Resource: !If
+                - HasExportJobQueueUrl
+                - !Sub
+                  - arn:${AWS::Partition}:sqs:${QueueRegion}:${QueueAccountId}:${QueueName}
+                  - QueueRegion: !Select [1, !Split [".", !Select [2, !Split ["/", !Ref ExportJobQueueUrl]]]]
+                    QueueAccountId: !Select [3, !Split ["/", !Ref ExportJobQueueUrl]]
+                    QueueName: !Select [4, !Split ["/", !Ref ExportJobQueueUrl]]
+                - !GetAtt ProductExportJobQueue.Arn
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:aws:s3:::${ExportsBucket}/exports/workspace/*"
       Events:
         GetOffboarding:
           Type: Api

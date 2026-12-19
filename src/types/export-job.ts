@@ -10,6 +10,7 @@ export type ExportQueueMessage = {
 	requestedByUserId?: string;
 	format: ExportJobFormat;
 	queuedAt: string;
+	cursor?: string;
 };
 
 export type ExportEnqueueResponse = {
