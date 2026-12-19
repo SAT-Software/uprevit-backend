@@ -1,7 +1,9 @@
-import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
+import { CopyObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
+import { Upload } from "@aws-sdk/lib-storage";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { ObjectId } from "mongodb";
 import crypto from "node:crypto";
+import type { Readable } from "node:stream";
 import { WORKFLOW_ATTACHMENT_MAX_BYTES } from "../models/workflowDiscussion";
 
 export type TenantUploadSigningOptions = {
@@ -295,6 +297,40 @@ export const uploadExportObjectByKey = async ({ key, body, contentType }: Upload
 			ContentType: contentType,
 		}),
 	);
+};
+
+export const streamExportObjectToKey = async ({ key, body, contentType }: { key: string; body: Readable; contentType: string }): Promise<void> => {
+	await new Upload({ client, params: { Bucket: exportsBucket, Key: key, Body: body, ContentType: contentType } }).done();
+};
+
+export const getExportObjectStream = async (key: string): Promise<Readable> => {
+	const object = await client.send(new GetObjectCommand({ Bucket: exportsBucket, Key: key }));
+	return object.Body as Readable;
+};
+
+export const deleteExportObjects = async (keys: string[]): Promise<void> => {
+	for (let index = 0; index < keys.length; index += 1000) {
+		await client.send(new DeleteObjectsCommand({
+			Bucket: exportsBucket,
+			Delete: { Objects: keys.slice(index, index + 1000).map((Key) => ({ Key })), Quiet: true },
+		}));
+	}
+};
+
+export const listUploadKeys = async (prefix: string): Promise<string[]> => {
+	const keys: string[] = [];
+	let token: string | undefined;
+	do {
+		const page = await client.send(new ListObjectsV2Command({ Bucket: uploadsBucket, Prefix: prefix, ContinuationToken: token }));
+		keys.push(...(page.Contents ?? []).flatMap((item) => (item.Key && !item.Key.endsWith("/") ? [item.Key] : [])));
+		token = page.IsTruncated ? page.NextContinuationToken : undefined;
+	} while (token);
+	return keys;
+};
+
+export const getUploadObjectStream = async (key: string): Promise<Readable> => {
+	const object = await client.send(new GetObjectCommand({ Bucket: uploadsBucket, Key: key }));
+	return object.Body as Readable;
 };
 
 const buildAttachmentDisposition = (fileName: string): string => {

@@ -5,6 +5,7 @@ import transformUniverExcelData from "./transformUniverExcelData";
 import { logError } from "./logger";
 import { applyWorkbookCellFormats, type WorkbookRawCellMeta } from "./workbookCellFormat";
 import { WORKBOOK_TAB_SOURCES, type WorkbookTabTarget } from "./productExportAssets";
+import type { ExportTable } from "./exportPDF";
 
 const META_SHEET_NAME = "_uprevit_meta";
 const META_CHUNK_SIZE = 30000;
@@ -109,4 +110,20 @@ export async function generateWorkbookTabExcelExport(product: Product, target: W
 		logError("Workbook tab Excel export failed", error, { target });
 		return null;
 	}
+}
+
+/**
+ * Exports a simple titled table as a single-sheet workbook.
+ * @param {ExportTable} table Title, column headers and rows
+ * @return {Promise<Buffer>} Workbook buffer
+ */
+export async function generateTableExcelExport({ title, headers, rows }: ExportTable) {
+	const workbook = new ExcelJS.Workbook();
+	workbook.creator = "Uprevit";
+	const sheet = workbook.addWorksheet(title);
+	sheet.addRow(headers);
+	rows.forEach((row) => sheet.addRow(row));
+	sheet.columns.forEach((column) => { column.width = 24; });
+	applyStandardStyling(sheet, { footerLabel: title });
+	return Buffer.from(await workbook.xlsx.writeBuffer());
 }

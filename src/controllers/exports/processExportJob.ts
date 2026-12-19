@@ -25,6 +25,7 @@ import { generateReportsPDFExport } from '../../utils/reports/exportReportsPDF';
 import { buildExportPipeline } from '../../utils/reports/queryBuilder';
 import { uploadExportObjectByKey } from '../../utils/s3-storage';
 import { withTelemetry } from '../../utils/telemetry';
+import { processWorkspaceExportStep } from '../../utils/workspaceExport';
 
 const EXPORTS_PREFIX = (process.env.EXPORTS_PREFIX || 'exports').replace(/^\/+|\/+$/g, '');
 const DEFAULT_MAX_RECEIVE_COUNT = 4;
@@ -53,7 +54,7 @@ type ExportArtifact = {
 	contentType: string;
 };
 
-type ProcessableExportQueueMessage = Pick<ExportQueueMessage, 'jobId' | 'targetId' | 'target' | 'format'>;
+type ProcessableExportQueueMessage = Pick<ExportQueueMessage, 'jobId' | 'targetId' | 'target' | 'format' | 'cursor'>;
 
 type ReportExportProduct = {
 	_id: ObjectId;
@@ -126,7 +127,7 @@ const parseQueueMessage = (record: SQSRecord): ProcessableExportQueueMessage => 
 	}
 
 	const payload = parsed as Partial<ExportQueueMessage>;
-	const { jobId, targetId, target, format } = payload;
+	const { jobId, targetId, target, format, cursor } = payload;
 
 	if (
 		typeof jobId !== 'string' ||
@@ -143,11 +144,16 @@ const parseQueueMessage = (record: SQSRecord): ProcessableExportQueueMessage => 
 		throw new NonRetryableExportJobError('Invalid export queue message payload');
 	}
 
+	if (target === 'workspace' && typeof cursor !== 'string') {
+		throw new NonRetryableExportJobError('Invalid export queue message payload');
+	}
+
 	return {
 		jobId,
 		targetId,
 		target,
 		format,
+		cursor,
 	};
 };
 
@@ -180,7 +186,7 @@ const buildAuditLogExportFileName = (date: Date = new Date()): string =>
 	`${AUDIT_EXPORT_FILE_PREFIX}_${date.toISOString().split('T')[0]}.csv`;
 
 const toDocumentFormat = (format: ExportJobFormat): 'pdf' | 'excel' => {
-	if (format === 'csv') throw new NonRetryableExportJobError('CSV is only supported for audit log exports');
+	if (format !== 'pdf' && format !== 'excel') throw new NonRetryableExportJobError(`${format.toUpperCase()} is not supported for this export`);
 	return format;
 };
 
@@ -287,6 +293,11 @@ export const lambdaHandler = withTelemetry(async (event: SQSEvent): Promise<SQSB
 		try {
 			parsedMessage = parseQueueMessage(record);
 			const jobId = new ObjectId(parsedMessage.jobId);
+
+			if (parsedMessage.target === 'workspace') {
+				await processWorkspaceExportStep(jobId, parsedMessage.cursor);
+				continue;
+			}
 
 			const processingJob = await markExportJobProcessing({
 				jobId,
