@@ -23,7 +23,7 @@ import { getExportWorkspaceName } from './exportFormatting';
 import { buildExportExpiryDate, createQueuedExportJob, markExportJobCompleted, markExportJobFailed } from './exportJobs';
 import { generateProductPDFExport, generateTablePDFExport, type ExportTable } from './exportPDF';
 import { enqueueExportJobMessage } from './exportQueue';
-import { logError, logInfo, logWarn } from './logger';
+import { logInfo, logWarn } from './logger';
 import { generateReportsExcelExport } from './reports/exportReportsExcel';
 import {
 	createExportPresignedGetUrl,
@@ -37,6 +37,7 @@ import {
 
 const EXPORTS_PREFIX = (process.env.EXPORTS_PREFIX || 'exports').replace(/^\/+|\/+$/g, '');
 const PRODUCT_BATCH_SIZE = 50;
+const STEP_LEASE_MS = 16 * 60 * 1000;
 const STALE_WORKSPACE_EXPORT_MS = 2 * 60 * 60 * 1000;
 const PROGRESS_EVERY = 25;
 const DOWNLOAD_URL_TTL_SECONDS = 15 * 60;
@@ -45,7 +46,7 @@ const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 export class WorkspaceExportConflict extends Error {}
 
 type Part = { key: string; path: string };
-type StepResult = { next?: string; stage?: WorkspaceExportStage; processed?: number; total?: number; parts?: Part[]; warnings?: string[] };
+type StepResult = { next: string; stage?: WorkspaceExportStage; processed?: number; total?: number; parts?: Part[]; warnings?: string[]; archive?: { s3Key: string; fileName: string } };
 
 const jobs = async () => (await getDb()).collection<ExportJob>(EXPORT_JOB_COLLECTION);
 const latestProducts = (workspaceId: ObjectId) => ({ workspace_id: workspaceId, is_latest: true });
@@ -223,7 +224,7 @@ const notifyReady = async (job: ExportJobDocument, expiresAt: Date) => {
 		title: 'Your workspace export is ready',
 		body: `The full export of ${workspaceName} is ready to download in Uprevit. The download expires on ${expiresAt.toUTCString()}.`,
 		link,
-	}).catch((error) => logError('Failed to send workspace export email', error, { jobId: job._id.toString() }));
+	});
 };
 
 const markDelivered = async (workspaceId: ObjectId) => {
@@ -264,19 +265,26 @@ const buildArchive = async (job: ExportJobDocument): Promise<StepResult> => {
 	await archive.finalize();
 	await uploaded;
 
-	const completedAt = new Date();
-	const expiresAt = buildExportExpiryDate(completedAt);
-	const completed = await markExportJobCompleted({
-		jobId: job._id, workspaceId: job.workspaceId, s3Key, fileName, contentType: 'application/zip', completedAt, expiresAt,
-	});
-	if (completed) {
+	return { next: 'deliver', archive: { s3Key, fileName } };
+};
+
+const deliverArchive = async (job: ExportJobDocument) => {
+	if (!job.s3Key || !job.fileName) throw new Error('Missing workspace archive');
+	if (job.status !== 'completed') {
 		await markDelivered(job.workspaceId);
-		await notifyReady(job, expiresAt);
-		await deleteExportObjects(state.parts.map((part) => part.key))
-			.catch((error) => logWarn('Failed to clean up workspace export parts', { jobId: job._id.toString(), error: String(error) }));
+		const completedAt = new Date();
+		const completed = await markExportJobCompleted({
+			jobId: job._id, workspaceId: job.workspaceId, s3Key: job.s3Key, fileName: job.fileName,
+			contentType: 'application/zip', completedAt, expiresAt: buildExportExpiryDate(completedAt),
+		});
+		if (!completed) return;
+		job = completed;
 	}
-	logInfo('Workspace export completed', { jobId: job._id.toString(), uploads: keys.length, parts: state.parts.length });
-	return {};
+	await notifyReady(job, job.expiresAt);
+	await (await jobs()).updateOne({ _id: job._id }, { $unset: { 'workspaceExport.notificationPending': '', 'workspaceExport.leaseUntil': '' } });
+	await deleteExportObjects(job.workspaceExport!.parts.map((part) => part.key))
+		.catch((error) => logWarn('Failed to clean up workspace export parts', { jobId: job._id.toString(), error: String(error) }));
+	logInfo('Workspace export completed', { jobId: job._id.toString() });
 };
 
 const runStep = (job: ExportJobDocument, cursor: string): Promise<StepResult> => {
@@ -294,55 +302,76 @@ const runStep = (job: ExportJobDocument, cursor: string): Promise<StepResult> =>
  * @param {string | undefined} cursor Step the queue message was sent for
  */
 export const processWorkspaceExportStep = async (jobId: ObjectId, cursor: string | undefined): Promise<void> => {
+	if (!cursor) return;
 	const collection = await jobs();
-	const job = await collection.findOne({ _id: jobId, target: 'workspace' }) as ExportJobDocument | null;
-	const state = job?.workspaceExport;
-	if (!job || !state || !['queued', 'processing'].includes(job.status) || state.cursor !== cursor) {
-		logWarn('Skipping stale workspace export step', { jobId: jobId.toString(), cursor, current: state?.cursor, status: job?.status });
+	const now = new Date();
+	const leaseUntil = new Date(now.getTime() + STEP_LEASE_MS);
+	const job = await collection.findOneAndUpdate(
+		{
+			_id: jobId, target: 'workspace', 'workspaceExport.cursor': cursor,
+			$or: [{ 'workspaceExport.leaseUntil': { $exists: false } }, { 'workspaceExport.leaseUntil': { $lte: now } }],
+			...(cursor === 'deliver' ? { 'workspaceExport.notificationPending': true, status: { $in: ['processing', 'completed'] } } : { status: { $in: ['queued', 'processing'] } }),
+		},
+		{
+			$set: { 'workspaceExport.leaseUntil': leaseUntil, updatedAt: now, ...(cursor === 'departments' ? { status: 'processing', startedAt: now } : {}) },
+			$unset: { 'workspaceExport.pendingFrom': '' },
+			...(cursor === 'departments' ? { $inc: { attempts: 1 } } : {}),
+		},
+		{ returnDocument: 'after' },
+	);
+	if (!job) {
+		const pending = await collection.findOne({ _id: jobId, status: 'processing', 'workspaceExport.pendingFrom': cursor });
+		if (pending) await queueNextStep(pending, cursor);
 		return;
 	}
-	if (job.status === 'queued') {
-		const now = new Date();
-		await collection.updateOne({ _id: jobId, status: 'queued' }, { $set: { status: 'processing', startedAt: now, updatedAt: now }, $inc: { attempts: 1 } });
+	try {
+		if (cursor === 'deliver') return await deliverArchive(job);
+		const result = await runStep(job, cursor);
+		await advanceStep(job, cursor, result);
+	} catch (error) {
+		await collection.updateOne({ _id: jobId, 'workspaceExport.leaseUntil': leaseUntil, 'workspaceExport.cursor': cursor }, { $unset: { 'workspaceExport.leaseUntil': '' } });
+		throw error;
 	}
+};
 
-	const result = await runStep(job, cursor);
-	if (!result.next) return;
-
+const advanceStep = async (job: ExportJobDocument, cursor: string, result: StepResult) => {
+	const collection = await jobs();
 	const advanced = await collection.findOneAndUpdate(
-		{ _id: jobId, status: 'processing', 'workspaceExport.cursor': cursor },
+		{ _id: job._id, status: 'processing', 'workspaceExport.cursor': cursor, 'workspaceExport.leaseUntil': job.workspaceExport!.leaseUntil },
 		{
 			$set: {
 				'workspaceExport.cursor': result.next,
+				'workspaceExport.pendingFrom': cursor,
+				...(result.archive ? { ...result.archive, 'workspaceExport.notificationPending': true } : {}),
 				...(result.stage ? { 'workspaceExport.stage': result.stage } : {}),
 				...(result.processed !== undefined ? { 'workspaceExport.processed': result.processed } : {}),
 				...(result.total !== undefined ? { 'workspaceExport.total': result.total } : {}),
 				updatedAt: new Date(),
 			},
+			$unset: { 'workspaceExport.leaseUntil': '' },
 			$push: {
 				'workspaceExport.parts': { $each: result.parts ?? [] },
 				'workspaceExport.warnings': { $each: result.warnings ?? [] },
 			},
 		},
+		{ returnDocument: 'after' },
 	);
-	if (!advanced) return;
+	if (advanced) await queueNextStep(advanced, cursor);
+};
 
-	try {
-		await enqueueExportJobMessage({
-			schemaVersion: 1,
-			jobId: jobId.toString(),
-			target: 'workspace',
-			workspaceId: job.workspaceId.toString(),
-			requestedBySub: job.requestedBySub,
-			...(job.requestedByUserId ? { requestedByUserId: job.requestedByUserId.toString() } : {}),
-			format: 'zip',
-			queuedAt: new Date().toISOString(),
-			cursor: result.next,
-		});
-	} catch (error) {
-		await markExportJobFailed({ jobId, errorMessage: 'Failed to queue the next export step' });
-		throw error;
-	}
+const queueNextStep = async (job: ExportJobDocument, previous: string) => {
+	await enqueueExportJobMessage({
+		schemaVersion: 1,
+		jobId: job._id.toString(),
+		target: 'workspace',
+		workspaceId: job.workspaceId.toString(),
+		requestedBySub: job.requestedBySub,
+		...(job.requestedByUserId ? { requestedByUserId: job.requestedByUserId.toString() } : {}),
+		format: 'zip',
+		queuedAt: new Date().toISOString(),
+		cursor: job.workspaceExport!.cursor,
+	});
+	await (await jobs()).updateOne({ _id: job._id, 'workspaceExport.pendingFrom': previous }, { $unset: { 'workspaceExport.pendingFrom': '' } });
 };
 
 /**

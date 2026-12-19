@@ -25,6 +25,9 @@ export type WorkspaceExportStage = typeof WORKSPACE_EXPORT_STAGES[number];
 
 export type WorkspaceExportState = {
 	cursor: string;
+	pendingFrom?: string;
+	leaseUntil?: Date;
+	notificationPending?: boolean;
 	stage: WorkspaceExportStage;
 	processed: number;
 	total: number;
