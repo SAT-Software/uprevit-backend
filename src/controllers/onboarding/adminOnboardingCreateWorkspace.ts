@@ -7,7 +7,7 @@ import { validateMissingFields } from "../../utils/validationUtils";
 import { authenticateWithRole } from "../../utils/authUtils";
 import { User } from "../../models/user";
 import { AdminGetUserCommand, AdminUpdateUserAttributesCommand, CognitoIdentityProviderClient } from "@aws-sdk/client-cognito-identity-provider";
-import { headUploadObject, isTenantUploadKeyAllowed, isWorkspaceAssetAvailable, movePendingWorkspaceAssetToWorkspace, normalizePersistedAssetReference } from '../../utils/s3-storage';
+import { deletePendingUploads, headUploadObject, isTenantUploadKeyAllowed, isWorkspaceAssetAvailable, movePendingWorkspaceAssetToWorkspace, normalizePersistedAssetReference } from '../../utils/s3-storage';
 import { createBillingAccountForWorkspace } from '../../utils/billing/billingAccounts';
 import { assertSeatActivationAllowed } from '../../utils/billing/enforcement';
 import { recordCommittedUploadIfNew } from '../../utils/billing/uploadCommit';
@@ -174,6 +174,9 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 				metadata: { assetType: 'workspace_logo' },
 			});
 		}
+		await deletePendingUploads(cognitoSub).catch((error) => {
+			logError('Failed to delete leftover onboarding uploads', error, { workspaceId: workspaceId.toString() });
+		});
 
 		const seatCheck = await assertSeatActivationAllowed(workspaceId, 'full', existingUser?.status === 'active' ? 0 : 1);
 		if (!seatCheck.allowed) return ResponseWrapper.forbidden(seatCheck.reason);

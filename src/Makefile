@@ -124,6 +124,7 @@ build-BillingDownloadInvoiceFunction: ENTRY := controllers/billing/downloadBilli
 build-ChargebeeWebhookFunction: ENTRY := controllers/billing/chargebeeWebhook.ts
 build-BillingRetryUsageEventSyncScheduledFunction: ENTRY := controllers/billing/retryUsageEventSyncScheduled.ts
 build-BillingReconcileUploadsScheduledFunction: ENTRY := controllers/billing/reconcileUploadsScheduled.ts
+build-BillingStorageSnapshotScheduledFunction: ENTRY := controllers/billing/snapshotStorageUsageScheduled.ts
 build-PlatformAdminGetBillingAccountFunction: ENTRY := controllers/platformAdmin/getBillingAccount.ts
 build-PlatformAdminUpdateBillingAccountFunction: ENTRY := controllers/platformAdmin/updateBillingAccount.ts
 build-PlatformAdminCreateBillingAccountFunction: ENTRY := controllers/platformAdmin/createBillingAccount.ts

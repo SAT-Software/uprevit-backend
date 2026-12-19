@@ -58,6 +58,7 @@ export const recordUsageEvent = async ({
 	billingPeriodStart,
 	billingPeriodEnd,
 	metadata,
+	coveredUploads,
 	chargebeeSync,
 }: {
 	workspaceId: ObjectId;
@@ -72,9 +73,11 @@ export const recordUsageEvent = async ({
 	billingPeriodStart: Date;
 	billingPeriodEnd: Date;
 	metadata?: Record<string, unknown>;
+	coveredUploads?: UsageEvent['coveredUploads'];
 	chargebeeSync?: UsageEvent['chargebeeSync'];
 }): Promise<UsageEvent | null> => {
-	if (!Number.isFinite(quantity) || quantity === 0) return null;
+	if (!Number.isFinite(quantity)) return null;
+	if (quantity === 0 && metric !== 'stored_bytes') return null;
 	if (source !== 'platform_adjustment' && quantity < 0) return null;
 
 	await ensureUsageEventIndexes();
@@ -94,6 +97,7 @@ export const recordUsageEvent = async ({
 		billingPeriodStart,
 		billingPeriodEnd,
 		metadata,
+		...(coveredUploads?.length && { coveredUploads }),
 		chargebeeSync,
 		createdAt: now,
 		updatedAt: now,
@@ -149,6 +153,32 @@ export const aggregateUsageForPeriod = async ({
 		seatClasses,
 		...eventTotals,
 	};
+};
+
+/**
+ * Returns a workspace's stored bytes: the latest daily storage reading plus uploads committed after it.
+ * Before the first reading, every committed upload counts.
+ * @param {ObjectId} workspaceId Workspace id
+ * @return {Promise<object>} Stored bytes and in-flight uploads already in the reading
+ */
+export const getCurrentStorageUsage = async (workspaceId: ObjectId) => {
+	await ensureUsageEventIndexes();
+	const collection = (await getDb()).collection<UsageEvent>(USAGE_EVENTS_COLLECTION);
+	const snapshot = await collection.findOne(
+		{ workspaceId, metric: 'stored_bytes' },
+		{ sort: { occurredAt: -1 }, projection: { quantity: 1, occurredAt: 1, coveredUploads: 1 } },
+	);
+	const coveredUploads = new Map(snapshot?.coveredUploads?.map(({ key, sizeBytes }) => [key, sizeBytes]));
+	const [uploads] = await collection.aggregate<{ total: number }>([
+		{ $match: {
+			workspaceId,
+			metric: 'upload_bytes',
+			...(snapshot && { occurredAt: { $gt: snapshot.occurredAt } }),
+			...(coveredUploads.size && { sourceId: { $nin: [...coveredUploads.keys()] } }),
+		} },
+		{ $group: { _id: null, total: { $sum: '$quantity' } } },
+	]).toArray();
+	return { storedBytes: Math.max(0, (snapshot?.quantity ?? 0) + (uploads?.total ?? 0)), coveredUploads };
 };
 
 export type SeatClassCounts = { full: number; approver: number; manager: number };

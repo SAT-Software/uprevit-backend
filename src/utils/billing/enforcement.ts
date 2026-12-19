@@ -7,7 +7,7 @@ import { resolveEffectiveLimits } from './effectiveLimits';
 import { bytesToGb, gbToBytes, resolveUsagePeriod } from './billingPeriod';
 import { countActiveExportJobs } from '../exportJobs';
 import { logError } from '../logger';
-import { aggregateUsageForPeriod, countActiveSeatsByClass, type SeatClass } from './usageRecording';
+import { aggregateUsageForPeriod, countActiveSeatsByClass, getCurrentStorageUsage, type SeatClass } from './usageRecording';
 
 export const MAX_INVITES_PER_DAY = 100;
 
@@ -143,18 +143,22 @@ export const checkMetricLimit = async (
 	}
 
 	const limits = normalizeLimits(account);
-	const { periodStart, periodEnd } = resolveUsagePeriod(account);
-	const usage = await aggregateUsageForPeriod({ workspaceId, periodStart, periodEnd });
 
 	let used = 0;
 	let limit = 0;
 
 	if (metric === 'completed_export') {
+		const { periodStart, periodEnd } = resolveUsagePeriod(account);
+		const usage = await aggregateUsageForPeriod({ workspaceId, periodStart, periodEnd });
 		const pendingExports = await countActiveExportJobs({ workspaceId, periodStart, periodEnd });
 		used = usage.exports + pendingExports;
 		limit = limits.exports;
 	} else {
-		used = usage.uploadBytes + await sumPendingUploadGrantBytes(workspaceId, committingUploadKeys);
+		const { storedBytes, coveredUploads } = await getCurrentStorageUsage(workspaceId);
+		const excludedKeys = [...committingUploadKeys, ...coveredUploads.keys()];
+		used = storedBytes + await sumPendingUploadGrantBytes(workspaceId, excludedKeys);
+		const alreadyStored = committingUploadKeys.reduce((total, key) => total + (coveredUploads.get(key) ?? 0), 0);
+		additionalQuantity = Math.max(0, additionalQuantity - alreadyStored);
 		limit = gbToBytes(limits.uploadGb);
 	}
 
@@ -186,9 +190,6 @@ export const checkMetricLimit = async (
 	}
 
 	if (overage) {
-		const label = metric === 'completed_export'
-			? 'export'
-			: 'upload';
 		return {
 			allowed: false,
 			limitsEnabled: true,
@@ -197,7 +198,9 @@ export const checkMetricLimit = async (
 			used,
 			limit,
 			metric,
-			reason: `${label} limit reached for this billing period`,
+			reason: metric === 'completed_export'
+				? 'export limit reached for this billing period'
+				: 'storage limit reached for this workspace',
 		};
 	}
 

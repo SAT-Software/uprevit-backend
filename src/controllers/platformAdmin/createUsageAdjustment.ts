@@ -1,6 +1,6 @@
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { ObjectId } from 'mongodb';
-import type { BillingUsageMetric, UsageUnit } from '../../models/billing';
+import type { BillingUsageMetric } from '../../models/billing';
 import { Workspace } from '../../models/workspace';
 import { getDb } from '../../utils/db';
 import { ResponseWrapper } from '../../utils/responseWrapper';
@@ -16,8 +16,6 @@ import {
 	trySyncUsageEventToChargebee,
 } from '../../utils/billing/usageEventChargebeeSync';
 import { withTelemetry } from '../../utils/telemetry';
-
-const METRICS: BillingUsageMetric[] = ['completed_export', 'upload_bytes'];
 
 /**
  * Creates a platform usage adjustment as a usage event.
@@ -43,7 +41,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			return ResponseWrapper.badRequest('Invalid JSON in request body');
 		}
 
-		if (!input.metric || !METRICS.includes(input.metric)) {
+		if (input.metric !== 'completed_export') {
 			return ResponseWrapper.badRequest('Invalid usage metric');
 		}
 		if (typeof input.quantityDelta !== 'number' || !Number.isFinite(input.quantityDelta) || input.quantityDelta === 0) {
@@ -59,7 +57,6 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		if (!account) return ResponseWrapper.notFound('Billing account not found');
 
 		const { periodStart, periodEnd } = resolveUsagePeriod(account);
-		const unit: UsageUnit = input.metric === 'upload_bytes' ? 'bytes' : 'count';
 		const now = new Date();
 		const { operator } = operatorResult.context;
 		const adjustmentId = new ObjectId();
@@ -70,7 +67,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			billingAccountId: account._id,
 			metric: input.metric,
 			quantity: input.quantityDelta,
-			unit,
+			unit: 'count',
 			source: 'platform_adjustment',
 			sourceId: adjustmentId.toString(),
 			idempotencyKey,

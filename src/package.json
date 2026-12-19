@@ -12,6 +12,7 @@
 		"backfill:billing-accounts": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/backfillBillingAccounts.ts",
 		"fix:billing-period-anchors": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/fixBillingPeriodAnchors.ts",
 		"requeue:chargebee-usage-sync": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/requeueChargebeeUsageSync.ts",
+		"clear:unsynced-upload-usage": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/clearUnsyncedUploadUsageEvents.ts",
 		"migrate:product-lifecycle": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/migrateProductLifecycle.ts",
 		"backfill:product-owners": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/backfillProductOwners.ts",
 		"migrate:workflow-release": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/migrateWorkflowRelease.ts",
