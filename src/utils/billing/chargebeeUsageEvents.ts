@@ -1,10 +1,9 @@
 import { getChargebeeApiKey, getChargebeeSite, isChargebeeConfigured } from '../../config/chargebeeConfig';
+import { bytesToGb } from './billingPeriod';
 
 export { isChargebeeConfigured };
 
-const BYTES_PER_GB = 1024 * 1024 * 1024;
-
-export const bytesToUploadGb = (bytes: number): number => bytes / BYTES_PER_GB;
+const CHARGEBEE_INGEST_TIMEOUT_MS = 10_000;
 
 export const ingestUsageEvent = async ({
 	subscriptionId,
@@ -36,6 +35,7 @@ export const ingestUsageEvent = async ({
 			usage_timestamp: usageTimestamp.getTime(),
 			properties,
 		}),
+		signal: AbortSignal.timeout(CHARGEBEE_INGEST_TIMEOUT_MS),
 	});
 
 	if (!response.ok) {
@@ -63,21 +63,21 @@ export const ingestExportUsageEvent = async ({
 	});
 };
 
-export const ingestUploadUsageEvent = async ({
+export const ingestStorageUsageEvent = async ({
 	subscriptionId,
 	deduplicationId,
 	usageTimestamp,
-	uploadBytes,
+	storedBytes,
 }: {
 	subscriptionId: string;
 	deduplicationId: string;
 	usageTimestamp: Date;
-	uploadBytes: number;
+	storedBytes: number;
 }): Promise<void> => {
 	await ingestUsageEvent({
 		subscriptionId,
 		deduplicationId,
 		usageTimestamp,
-		properties: { uploads: bytesToUploadGb(uploadBytes) },
+		properties: { storage_gb: bytesToGb(storedBytes) },
 	});
 };

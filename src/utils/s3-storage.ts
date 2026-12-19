@@ -1,4 +1,4 @@
-import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
+import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, ListObjectVersionsCommand, PutObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { ObjectId } from "mongodb";
 import crypto from "node:crypto";
@@ -214,6 +214,54 @@ export const headUploadObject = async (key: string) => {
 		if (status === 403 || status === 404) return null;
 		throw error;
 	}
+};
+
+/**
+ * Sums the size of every stored version under a workspace's uploads prefix, including old versions of edited or deleted files.
+ * @param {string | ObjectId} workspaceId Workspace id
+ * @return {Promise<number>} Stored bytes
+ */
+export const sumStoredUploadBytes = async (workspaceId: string | ObjectId): Promise<number> => {
+	let totalBytes = 0;
+	let keyMarker: string | undefined;
+	let versionIdMarker: string | undefined;
+
+	do {
+		const page = await client.send(new ListObjectVersionsCommand({
+			Bucket: uploadsBucket,
+			Prefix: `uploads/${workspaceId.toString()}/`,
+			KeyMarker: keyMarker,
+			VersionIdMarker: versionIdMarker,
+		}));
+		for (const version of page.Versions ?? []) {
+			totalBytes += version.Size ?? 0;
+		}
+		keyMarker = page.IsTruncated ? page.NextKeyMarker : undefined;
+		versionIdMarker = page.IsTruncated ? page.NextVersionIdMarker : undefined;
+	} while (keyMarker);
+
+	return totalBytes;
+};
+
+/**
+ * Deletes the onboarding uploads left under a new account's pending prefix, such as replaced or unused logos.
+ * @param {string} pendingOwnerId Cognito sub that owned the pending uploads
+ * @return {Promise<void>}
+ */
+export const deletePendingUploads = async (pendingOwnerId: string): Promise<void> => {
+	let continuationToken: string | undefined;
+
+	do {
+		const page = await client.send(new ListObjectsV2Command({
+			Bucket: uploadsBucket,
+			Prefix: `uploads/pending/${pendingOwnerId}/`,
+			ContinuationToken: continuationToken,
+		}));
+		for (const object of page.Contents ?? []) {
+			if (object.Key) await deleteObjectByKey(object.Key);
+		}
+		continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+	} while (continuationToken);
 };
 
 export const readUploadObjectPrefix = async (key: string, length = 16): Promise<Uint8Array | null> => {

@@ -8,12 +8,14 @@ export type EnforcementMode = 'overage' | 'block';
 export type BillingUsageMetric =
 	| 'activated_seat_month'
 	| 'completed_export'
-	| 'upload_bytes';
+	| 'upload_bytes'
+	| 'stored_bytes';
 
 export type UsageEventSource =
 	| 'user_activation'
 	| 'export_job'
 	| 'upload_commit'
+	| 'storage_snapshot'
 	| 'platform_adjustment';
 
 export type UsageUnit = 'count' | 'bytes';

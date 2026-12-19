@@ -36,6 +36,7 @@ describe('upload grants', () => {
 		jest.clearAllMocks();
 		recordUsageEvent = jest.spyOn(usageRecording, 'recordUsageEvent').mockResolvedValue(null);
 		jest.spyOn(usageRecording, 'aggregateUsageForPeriod').mockResolvedValue({ exports: 0, uploadBytes: 0 } as never);
+		jest.spyOn(usageRecording, 'sumCurrentStoredBytes').mockResolvedValue(0 as never);
 		getBillingAccountByWorkspaceId.mockResolvedValue({
 			_id: new ObjectId(),
 			workspaceId,

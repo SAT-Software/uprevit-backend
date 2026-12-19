@@ -252,6 +252,7 @@ describe('metric enforcement', () => {
 								{ metric: 'upload_bytes', quantity: 0 },
 							])),
 						})),
+						findOne: jest.fn(async () => null),
 						createIndex: jest.fn(async () => undefined),
 					};
 				}
@@ -960,6 +961,7 @@ describe('billing summaries', () => {
 								{ metric: 'completed_export', quantity: 2 },
 							])),
 						})),
+						findOne: jest.fn(async () => null),
 						createIndex: jest.fn(async () => undefined),
 					};
 				}

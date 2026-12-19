@@ -804,6 +804,12 @@ Resources:
                 - s3:PutObject
                 - s3:DeleteObject
               Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}"
+              Condition:
+                StringLike:
+                  s3:prefix: "uploads/pending/*"
       Events:
         AdminOnboardingCreateWorkspace:
           Type: Api
@@ -2750,6 +2756,33 @@ Resources:
     Metadata:
       BuildMethod: makefile
 
+  BillingStorageSnapshotScheduledFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/billing/snapshotStorageUsageScheduled.lambdaHandler
+      Timeout: 900
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: s3:ListBucketVersions
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}"
+              Condition:
+                StringLike:
+                  s3:prefix: "uploads/*"
+      Events:
+        BillingStorageSnapshotSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: cron(15 0 * * ? *)
+            Enabled: true
+    Metadata:
+      BuildMethod: makefile
+
   EnforceLogRetentionScheduledFunction:
     Type: AWS::Serverless::Function
     Condition: IsProdStack
@@ -3394,6 +3427,25 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: [!Ref MonitoringAlertsTopic]
       OKActions: [!Ref MonitoringAlertsTopic]
+
+  StorageSnapshotFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasMonitoringAlerts
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-storage-snapshot-failed"
+      AlarmDescription: Daily stored-files usage was not recorded for every billed workspace
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref BillingStorageSnapshotScheduledFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref MonitoringAlertsTopic]
 
   UsageEventSyncFailingAlarm:
     Type: AWS::CloudWatch::Alarm

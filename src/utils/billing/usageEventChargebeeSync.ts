@@ -13,7 +13,7 @@ import { logError } from '../logger';
 import { emitMonitoringMetric } from '../metrics';
 import {
 	ingestExportUsageEvent,
-	ingestUploadUsageEvent,
+	ingestStorageUsageEvent,
 	isChargebeeConfigured,
 } from './chargebeeUsageEvents';
 
@@ -43,15 +43,17 @@ const resolveUsageTimestamp = (event: UsageEvent, now: Date): Date => {
 	return isWithinChargebeeWindow(stored, now) ? stored : now;
 };
 
-const isChargebeeSyncableMetric = (metric: BillingUsageMetric): boolean =>
-	metric === 'completed_export' || metric === 'upload_bytes';
+export const CHARGEBEE_USAGE_METRICS: BillingUsageMetric[] = ['completed_export', 'stored_bytes'];
+
+export const isChargebeeSyncableMetric = (metric: BillingUsageMetric): boolean =>
+	CHARGEBEE_USAGE_METRICS.includes(metric);
 
 const buildChargebeeQuantity = (event: UsageEvent): number | null => {
 	if (event.metric === 'completed_export') {
 		return event.source === 'export_job' ? 1 : event.quantity;
 	}
 
-	if (event.metric === 'upload_bytes') {
+	if (event.metric === 'stored_bytes') {
 		return event.quantity;
 	}
 
@@ -82,11 +84,11 @@ const sendToChargebee = async ({
 		return;
 	}
 
-	await ingestUploadUsageEvent({
+	await ingestStorageUsageEvent({
 		subscriptionId,
 		deduplicationId,
 		usageTimestamp,
-		uploadBytes: quantity,
+		storedBytes: quantity,
 	});
 };
 
@@ -221,7 +223,7 @@ export const requeuePendingLinkUsageEventsForWorkspace = async (workspaceId: Obj
 	const result = await db.collection<UsageEvent>(USAGE_EVENTS_COLLECTION).updateMany(
 		{
 			workspaceId,
-			metric: { $in: ['completed_export', 'upload_bytes'] },
+			metric: { $in: CHARGEBEE_USAGE_METRICS },
 			'chargebeeSync.status': 'pending_link',
 		},
 		{
@@ -238,6 +240,7 @@ export const countFailedUsageEventSyncs = async (workspaceId: ObjectId): Promise
 	const db = await getDb();
 	return db.collection<UsageEvent>(USAGE_EVENTS_COLLECTION).countDocuments({
 		workspaceId,
+		metric: { $in: CHARGEBEE_USAGE_METRICS },
 		'chargebeeSync.status': { $in: RETRYABLE_STATUSES },
 	});
 };
@@ -291,7 +294,7 @@ export const retryPendingUsageEventsForWorkspace = async (
 
 	const events = await db.collection<UsageEvent>(USAGE_EVENTS_COLLECTION).find({
 		workspaceId,
-		metric: { $in: ['completed_export', 'upload_bytes'] },
+		metric: { $in: CHARGEBEE_USAGE_METRICS },
 		$or: [
 			{ 'chargebeeSync.status': { $in: BULK_RETRY_STATUSES } },
 			{ chargebeeSync: { $exists: false }, occurredAt: { $gte: cutoff } },
@@ -315,7 +318,7 @@ export const retryPendingUsageEventsForWorkspace = async (
 export const processScheduledUsageEventRetries = async (): Promise<{ retried: number }> => {
 	const db = await getDb();
 	const events = await db.collection<UsageEvent>(USAGE_EVENTS_COLLECTION).find({
-		metric: { $in: ['completed_export', 'upload_bytes'] },
+		metric: { $in: CHARGEBEE_USAGE_METRICS },
 		'chargebeeSync.status': { $in: SCHEDULED_RETRY_STATUSES },
 	}).sort({ occurredAt: 1 }).limit(100).toArray();
 

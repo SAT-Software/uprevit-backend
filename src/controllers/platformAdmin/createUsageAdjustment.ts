@@ -17,7 +17,7 @@ import {
 } from '../../utils/billing/usageEventChargebeeSync';
 import { withTelemetry } from '../../utils/telemetry';
 
-const METRICS: BillingUsageMetric[] = ['completed_export', 'upload_bytes'];
+const METRICS: BillingUsageMetric[] = ['completed_export'];
 
 /**
  * Creates a platform usage adjustment as a usage event.

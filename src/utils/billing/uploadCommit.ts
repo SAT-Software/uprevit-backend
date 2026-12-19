@@ -10,10 +10,6 @@ import { resolveUsagePeriod } from './billingPeriod';
 import { checkUploadWouldExceedLimit } from './enforcement';
 import { recordUsageEvent } from './usageRecording';
 import { getUploadGrants, markUploadGrantMetered } from './uploadGrants';
-import {
-	buildChargebeeDeduplicationId,
-	trySyncUsageEventToChargebee,
-} from './usageEventChargebeeSync';
 
 export const normalizeSizeBytes = (value: unknown): number | undefined => {
 	if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
@@ -54,7 +50,7 @@ export const recordCommittedUploadBytes = async ({
 	const { periodStart, periodEnd } = resolveUsagePeriod(account, now);
 
 	const idempotencyKey = `upload:${normalizedKey}`;
-	const insertedEvent = await recordUsageEvent({
+	await recordUsageEvent({
 		workspaceId,
 		billingAccountId: account._id,
 		metric: 'upload_bytes',
@@ -67,20 +63,8 @@ export const recordCommittedUploadBytes = async ({
 		billingPeriodStart: periodStart,
 		billingPeriodEnd: periodEnd,
 		metadata,
-		chargebeeSync: {
-			status: 'pending',
-			deduplicationId: buildChargebeeDeduplicationId(idempotencyKey),
-			attempts: 0,
-		},
 	});
 	await markUploadGrantMetered(normalizedKey);
-
-	if (insertedEvent?._id) {
-		await trySyncUsageEventToChargebee({
-			event: insertedEvent as UsageEvent & { _id: ObjectId },
-			account,
-		});
-	}
 };
 
 const uploadIdempotencyKey = (uploadKey: string): string => `upload:${uploadKey.trim()}`;

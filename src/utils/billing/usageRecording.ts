@@ -74,7 +74,8 @@ export const recordUsageEvent = async ({
 	metadata?: Record<string, unknown>;
 	chargebeeSync?: UsageEvent['chargebeeSync'];
 }): Promise<UsageEvent | null> => {
-	if (!Number.isFinite(quantity) || quantity === 0) return null;
+	if (!Number.isFinite(quantity)) return null;
+	if (quantity === 0 && metric !== 'stored_bytes') return null;
 	if (source !== 'platform_adjustment' && quantity < 0) return null;
 
 	await ensureUsageEventIndexes();
@@ -149,6 +150,26 @@ export const aggregateUsageForPeriod = async ({
 		seatClasses,
 		...eventTotals,
 	};
+};
+
+/**
+ * Returns a workspace's stored bytes: the latest daily storage reading plus uploads committed after it.
+ * Before the first reading, every committed upload counts.
+ * @param {ObjectId} workspaceId Workspace id
+ * @return {Promise<number>} Stored bytes
+ */
+export const sumCurrentStoredBytes = async (workspaceId: ObjectId): Promise<number> => {
+	await ensureUsageEventIndexes();
+	const collection = (await getDb()).collection<UsageEvent>(USAGE_EVENTS_COLLECTION);
+	const snapshot = await collection.findOne(
+		{ workspaceId, metric: 'stored_bytes' },
+		{ sort: { occurredAt: -1 }, projection: { quantity: 1, occurredAt: 1 } },
+	);
+	const [uploads] = await collection.aggregate<{ total: number }>([
+		{ $match: { workspaceId, metric: 'upload_bytes', ...(snapshot && { occurredAt: { $gt: snapshot.occurredAt } }) } },
+		{ $group: { _id: null, total: { $sum: '$quantity' } } },
+	]).toArray();
+	return Math.max(0, (snapshot?.quantity ?? 0) + (uploads?.total ?? 0));
 };
 
 export type SeatClassCounts = { full: number; approver: number; manager: number };
