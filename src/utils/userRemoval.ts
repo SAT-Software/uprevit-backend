@@ -11,6 +11,7 @@ import type { Product } from '../models/product';
 import type { Project } from '../models/project';
 import type { User } from '../models/user';
 import type { Workspace } from '../models/workspace';
+import { ACTIVE_WORKFLOW_STATUSES, WORKFLOWS_COLLECTION } from '../models/workflow';
 import { getDb, withTransaction } from './db';
 import {
 	cognitoUserExists,
@@ -181,11 +182,13 @@ export const countActiveWorkspaceAdmins = async (
 
 export const deactivateWorkspaceUser = async ({
 	targetUserId,
+	verifiedTarget,
 	workspaceId,
 	actorUserId,
 	auth,
 }: {
 	targetUserId: ObjectId;
+	verifiedTarget?: { sub: string; login?: string };
 	workspaceId: ObjectId;
 	actorUserId: ObjectId;
 	auth: Partial<CognitoAccessTokenPayload>;
@@ -199,6 +202,9 @@ export const deactivateWorkspaceUser = async ({
 
 	if (!targetUser) {
 		throw new UserRemovalError('User not found', 'not_found');
+	}
+	if (verifiedTarget && targetUser.cognitoSub !== verifiedTarget.sub) {
+		throw new UserRemovalError('Member changed during removal', 'invalid_status');
 	}
 
 	if (targetUser.status === 'inactive') {
@@ -221,12 +227,21 @@ export const deactivateWorkspaceUser = async ({
 
 	const now = new Date();
 
+	const shared = await db.collection<User>('users').countDocuments({
+		_id: { $ne: targetUserId },
+		$or: [...(targetUser.cognitoSub ? [{ cognitoSub: targetUser.cognitoSub }] : []), { email: targetUser.email }],
+	});
+	if (shared) {
+		throw new UserRemovalError('Shared login needs review before removal', 'invalid_status');
+	}
+	const login = verifiedTarget ? verifiedTarget.login : targetUser.email;
 	if (targetUser.status === 'invited') {
-		await deleteCognitoInviteUser(targetUser.email);
+		if (login && targetUser.cognitoSub) await deleteCognitoInviteUser(login);
 	} else {
-		await disableCognitoUser(targetUser.email);
-		await setCognitoStatus(targetUser.email, 'inactive');
-		await syncMemberCognitoGroups(targetUser.email, null);
+		if (!login) throw new UserRemovalError('Missing login', 'invalid_status');
+		await disableCognitoUser(login);
+		await setCognitoStatus(login, 'inactive');
+		await syncMemberCognitoGroups(login, null);
 	}
 
 	await cleanupMembershipReferences(db, workspaceId, targetUserId, actorUserId);
@@ -247,6 +262,18 @@ export const deactivateWorkspaceUser = async ({
 		await touchActiveWorkflows(txDb, workspaceId, { 'assignments.userId': targetUserId }, session);
 	});
 	await flagUnavailableAssignments({ db, workspaceId, actorId: actorUserId, userId: targetUserId });
+	const open = await db.collection(WORKFLOWS_COLLECTION).countDocuments({
+		workspaceId, 'initiator.userId': targetUserId, status: { $in: ['draft', ...ACTIVE_WORKFLOW_STATUSES] },
+	});
+	if (open) {
+		const admins = await db.collection<User>('users').distinct('_id', { workspaceId, status: 'active', userType: 'admin' });
+		await notify({
+			workspaceId, recipients: admins, type: 'workflow.initiator_removed',
+			title: 'An initiator left the workspace',
+			body: `Review ${open} open workflow${open === 1 ? '' : 's'} and replace any unavailable approvers.`,
+			link: '/workflows', meta: { removedUserId: targetUserId.toString() },
+		});
+	}
 
 	const updatedUser = await db.collection<User>('users').findOne({ _id: targetUserId });
 	if (!updatedUser) {
@@ -308,19 +335,28 @@ export const reactivateWorkspaceUser = async (
 	}
 
 	let cognitoSub = existingUser.cognitoSub;
-	const hasCognitoAccount = await cognitoUserExists(normalizedEmail);
+	const hasCognitoAccount = await cognitoUserExists(normalizedEmail, existingUser);
+	if (existingUser.removedAt) {
+		const claim = await db.collection<User>('users').updateOne({
+			_id: userId, workspaceId, status: 'inactive', removedAt: existingUser.removedAt,
+			erasureJobId: { $exists: false },
+			$or: [{ reactivatingUntil: { $exists: false } }, { reactivatingUntil: { $lt: new Date() } }],
+		}, { $set: { reactivatingUntil: new Date(Date.now() + 180_000) } });
+		if (!claim.matchedCount) throw new UserReactivationError('Member status changed or erasure in progress');
+	}
 	let createdNewCognito = false;
+	let enabledLogin = false;
 
 	const rollbackCognito = async (): Promise<void> => {
 		if (createdNewCognito) {
-			await deleteCognitoInviteUser(normalizedEmail);
+			await deleteCognitoInviteUser(cognitoSub);
 			return;
 		}
 
-		if (hasCognitoAccount) {
-			await disableCognitoUser(normalizedEmail);
-			await setCognitoStatus(normalizedEmail, 'inactive');
-			await syncMemberCognitoGroups(normalizedEmail, null);
+		if (enabledLogin) {
+			await disableCognitoUser(cognitoSub);
+			await setCognitoStatus(cognitoSub, 'inactive');
+			await syncMemberCognitoGroups(cognitoSub, null);
 		}
 	};
 
@@ -362,10 +398,11 @@ export const reactivateWorkspaceUser = async (
 			cognitoSub = created.cognitoSub;
 			createdNewCognito = true;
 		} else {
-			await enableCognitoUser(normalizedEmail);
+			await enableCognitoUser(cognitoSub);
+			enabledLogin = true;
 			await cognito.send(new AdminUpdateUserAttributesCommand({
 				UserPoolId: process.env.USER_POOL_ID!,
-				Username: normalizedEmail,
+				Username: cognitoSub,
 				UserAttributes: [
 					{ Name: 'name', Value: input.name },
 					{ Name: 'custom:userId', Value: userId.toString() },
@@ -374,7 +411,7 @@ export const reactivateWorkspaceUser = async (
 				],
 			}));
 
-			await syncMemberCognitoGroups(normalizedEmail, access);
+			await syncMemberCognitoGroups(cognitoSub, access);
 		}
 
 		await db.collection<User>('users').updateOne(
@@ -391,7 +428,10 @@ export const reactivateWorkspaceUser = async (
 				$unset: {
 					removedAt: '',
 					removedByUserId: '',
+					reactivatingUntil: '',
 				},
+				...(createdNewCognito && existingUser.cognitoSub && existingUser.cognitoSub !== cognitoSub
+					? { $addToSet: { previousSubs: existingUser.cognitoSub } } : {}),
 			},
 		);
 

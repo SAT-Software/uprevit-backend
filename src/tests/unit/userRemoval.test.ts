@@ -41,6 +41,7 @@ jest.mock('../../utils/platformInviteUtils', () => ({
 	normalizeInviteEmail: (email: string) => email.trim().toLowerCase(),
 	deleteCognitoInviteUser: jest.fn(async () => undefined),
 	cognitoUserExists: jest.fn(async () => true),
+	cognitoUserSub: jest.fn(async () => null),
 	createInvitedCognitoUser: jest.fn(async () => ({ cognitoSub: 'new-sub' })),
 }));
 
@@ -51,7 +52,6 @@ const billingEnforcement = jest.requireMock('../../utils/billing/enforcement') a
 
 const {
 	deactivateWorkspaceUser,
-	countActiveWorkspaceAdmins,
 	reactivateWorkspaceUser,
 	UserRemovalError,
 	UserReactivationError,

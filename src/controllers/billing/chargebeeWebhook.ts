@@ -20,6 +20,7 @@ import {
 	resolveChargebeeSubscriptionForMirror,
 	syncPastDueFromChargebee,
 } from '../../utils/billing/chargebeeWebhooks';
+import { requeuePendingLinkUsageEventsForWorkspace } from '../../utils/billing/usageEventChargebeeSync';
 import { withTelemetry } from '../../utils/telemetry';
 
 const safeCompare = (left: string, right: string): boolean => {
@@ -70,6 +71,8 @@ const SUBSCRIPTION_MIRROR_EVENT_TYPES = [
 	'subscription_activated',
 	'subscription_reactivated',
 	'subscription_cancelled',
+	'subscription_cancellation_scheduled',
+	'subscription_scheduled_cancellation_removed',
 	'subscription_deleted',
 ] as const;
 
@@ -150,8 +153,11 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 				return retryWebhookLater(eventId);
 			}
 
-			const resolvedSubscription = await resolveChargebeeSubscriptionForMirror(account, subscription);
-			await applyChargebeeSubscriptionMirror({ account, subscription: resolvedSubscription });
+			if (!account.chargebee?.subscriptionId || account.chargebee.subscriptionId === subscriptionId) {
+				const resolvedSubscription = await resolveChargebeeSubscriptionForMirror(account, subscription);
+				await applyChargebeeSubscriptionMirror({ account, subscription: resolvedSubscription });
+				await requeuePendingLinkUsageEventsForWorkspace(account.workspaceId);
+			}
 		}
 
 		if (invoiceSubscriptionId) {

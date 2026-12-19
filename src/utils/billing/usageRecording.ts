@@ -29,6 +29,10 @@ export const ensureUsageEventIndexes = async (): Promise<void> => {
 		collection.createIndex({ workspaceId: 1, occurredAt: -1 }),
 		collection.createIndex({ workspaceId: 1, billingPeriodStart: 1, billingPeriodEnd: 1 }),
 		collection.createIndex({ workspaceId: 1, metric: 1, billingPeriodStart: 1 }),
+		collection.createIndex(
+			{ occurredAt: 1, 'chargebeeSync.status': 1, metric: 1 },
+			{ partialFilterExpression: { 'chargebeeSync.status': { $in: ['pending', 'failed'] } } },
+		),
 	]);
 
 	hasEnsuredUsageIndexes = true;

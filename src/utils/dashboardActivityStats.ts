@@ -127,6 +127,8 @@ async function aggregateProductActivity(
 				_id: {
 					productId: '$productObjectId',
 					activityType: '$activityType',
+					departmentId: { $ifNull: ['$departmentId', null] },
+					projectId: { $ifNull: ['$projectId', null] },
 				},
 			},
 		},
@@ -135,7 +137,7 @@ async function aggregateProductActivity(
 				from: 'products',
 				localField: '_id.productId',
 				foreignField: '_id',
-				pipeline: [{ $project: { workspace_id: 1, is_archived: 1, department_id: 1, project_id: 1 } }],
+				pipeline: [{ $project: { workspace_id: 1, department_id: 1, project_id: 1 } }],
 				as: 'product',
 			},
 		},
@@ -147,13 +149,14 @@ async function aggregateProductActivity(
 		},
 		{
 			$addFields: {
-				isActiveProduct: { $ne: ['$product.is_archived', true] },
+				eventDepartmentId: { $ifNull: ['$_id.departmentId', '$product.department_id'] },
+				eventProjectId: { $ifNull: ['$_id.projectId', '$product.project_id'] },
 			},
 		},
 		{
 			$lookup: {
 				from: 'departments',
-				localField: 'product.department_id',
+				localField: 'eventDepartmentId',
 				foreignField: '_id',
 				pipeline: [{ $project: { isArchived: 1 } }],
 				as: 'department',
@@ -162,7 +165,7 @@ async function aggregateProductActivity(
 		{
 			$lookup: {
 				from: 'projects',
-				localField: 'product.project_id',
+				localField: 'eventProjectId',
 				foreignField: '_id',
 				pipeline: [{ $project: { isArchived: 1 } }],
 				as: 'project',
@@ -174,7 +177,6 @@ async function aggregateProductActivity(
 					$cond: [
 						{
 							$and: [
-								'$isActiveProduct',
 								{ $gt: [{ $size: '$department' }, 0] },
 								{ $eq: [{ $arrayElemAt: ['$department.isArchived', 0] }, false] },
 							],
@@ -187,7 +189,6 @@ async function aggregateProductActivity(
 					$cond: [
 						{
 							$and: [
-								'$isActiveProduct',
 								{ $gt: [{ $size: '$project' }, 0] },
 								{ $eq: [{ $arrayElemAt: ['$project.isArchived', 0] }, false] },
 							],

@@ -1,0 +1,55 @@
+name: Dependency audit
+
+on:
+  schedule:
+    - cron: '0 6 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  audit:
+    name: Audit
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: src/package-lock.json
+
+      - name: Install dependencies
+        working-directory: src
+        run: npm ci
+
+      - id: audit
+        working-directory: src
+        env:
+          NO_COLOR: '1'
+        run: |
+          npm audit --audit-level=high > ../audit.txt 2>&1 || true
+          npm outdated > ../outdated.txt 2>&1 || true
+          npm audit --json > ../audit.json || true
+          node -e 'const v = JSON.parse(require("fs").readFileSync("../audit.json", "utf8")).metadata.vulnerabilities; console.log(`count=${v.high + v.critical}`)' >> "$GITHUB_OUTPUT"
+
+      - name: Report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COUNT: ${{ steps.audit.outputs.count }}
+        run: |
+          {
+            echo "## Audit: $COUNT high or critical"
+            echo '```'; head -n 300 audit.txt; echo; echo '```'
+            echo "## Outdated packages"
+            echo '```'; head -n 300 outdated.txt; echo; echo '```'
+          } > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          title="Dependency audit $(date +%Y-%m): high or critical vulnerabilities"
+          if [ "$COUNT" != "0" ] && [ -z "$(gh issue list --state open --label dependencies --search "\"$title\" in:title" --json number -q '.[].number')" ]; then
+            gh issue create --title "$title" --label dependencies --body-file report.md
+          fi

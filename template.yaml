@@ -71,37 +71,17 @@ Parameters:
     NoEcho: true
     Description: "Basic auth password for Chargebee webhooks"
     Default: ""
-  ChargebeeSeatAddonItemPriceId:
-    Type: String
-    Description: "Legacy Chargebee seat add-on item price ID(s); comma-separated or use monthly/yearly params"
-    Default: ""
   ChargebeeSeatAddonItemPriceIdMonthly:
     Type: String
     Description: "Chargebee item price ID for the monthly seat add-on"
-    Default: ""
-  ChargebeeSeatAddonItemPriceIdYearly:
-    Type: String
-    Description: "Chargebee item price ID for the yearly seat add-on"
     Default: ""
   ChargebeeApproverSeatAddonItemPriceIdMonthly:
     Type: String
     Description: "Chargebee item price ID for the monthly Approver seat add-on"
     Default: ""
-  ChargebeeApproverSeatAddonItemPriceIdYearly:
-    Type: String
-    Description: "Chargebee item price ID for the yearly Approver seat add-on"
-    Default: ""
-  ChargebeeSsoAddonItemPriceId:
-    Type: String
-    Description: "Legacy Chargebee SSO add-on item price ID(s); comma-separated or use monthly/yearly params"
-    Default: ""
   ChargebeeSsoAddonItemPriceIdMonthly:
     Type: String
     Description: "Chargebee item price ID for the monthly SSO add-on"
-    Default: ""
-  ChargebeeSsoAddonItemPriceIdYearly:
-    Type: String
-    Description: "Chargebee item price ID for the yearly SSO add-on"
     Default: ""
   SesFromAddress:
     Type: String
@@ -119,6 +99,10 @@ Parameters:
     Type: String
     Description: "SSM Parameter Store path (SecureString) for the PostHog Support secret API key, e.g. /uprevit/dev/support/identity-secret"
     Default: ""
+  OffboardingPosthogProject:
+    Type: String
+    Default: ""
+    Description: Numeric PostHog US project ID for verified erasure
   PosthogProjectToken:
     Type: String
     Description: "Public PostHog project token for backend error tracking; empty disables it"
@@ -723,6 +707,7 @@ Resources:
         - Statement:
             - Effect: Allow
               Action:
+                - cognito-idp:AdminGetUser
                 - cognito-idp:AdminDeleteUser
                 - cognito-idp:AdminDisableUser
                 - cognito-idp:AdminUpdateUserAttributes
@@ -751,14 +736,9 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Policies:
         - Statement:
             - Effect: Allow
@@ -807,14 +787,9 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Policies:
         - Statement:
             - Effect: Allow
@@ -847,14 +822,9 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Policies:
         - Statement:
             - Effect: Allow
@@ -865,6 +835,8 @@ Resources:
                 - cognito-idp:AdminUpdateUserAttributes
                 - cognito-idp:AdminAddUserToGroup
                 - cognito-idp:AdminRemoveUserFromGroup
+                - cognito-idp:AdminEnableUser
+                - cognito-idp:AdminDisableUser
               Resource: !Sub "arn:aws:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${UserPoolId}"
       Events:
         InviteNewUserByAdmin:
@@ -884,14 +856,9 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Policies:
         - Statement:
             - Effect: Allow
@@ -1591,6 +1558,34 @@ Resources:
           Type: Api
           Properties:
             Path: /workflows/{workflowId}/discussion/{itemId}/address
+            Method: post
+    Metadata:
+      BuildMethod: makefile
+
+  ReplyToWorkflowDiscussionFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/workflows/replyToWorkflowDiscussion.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+            - Effect: Allow
+              Action:
+                - ses:SendEmail
+              Resource: !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*"
+      Events:
+        ReplyToWorkflowDiscussion:
+          Type: Api
+          Properties:
+            Path: /workflows/{workflowId}/discussion/{itemId}/replies
             Method: post
     Metadata:
       BuildMethod: makefile
@@ -2408,36 +2403,6 @@ Resources:
     Metadata:
       BuildMethod: makefile
 
-  ReportsExportPDFFunction:
-    Type: AWS::Serverless::Function
-    Properties:
-      CodeUri: src/
-      Handler: controllers/reports/reportsExportPDF.lambdaHandler
-      Timeout: 300
-      Events:
-        ReportsExportPDF:
-          Type: Api
-          Properties:
-            Path: /reports/export/pdf
-            Method: post
-    Metadata:
-      BuildMethod: makefile
-
-  ReportsExportExcelFunction:
-    Type: AWS::Serverless::Function
-    Properties:
-      CodeUri: src/
-      Handler: controllers/reports/reportsExportExcel.lambdaHandler
-      Timeout: 300
-      Events:
-        ReportsExportExcel:
-          Type: Api
-          Properties:
-            Path: /reports/export/excel
-            Method: post
-    Metadata:
-      BuildMethod: makefile
-
   GetSavedQueriesFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -2548,14 +2513,9 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         PlatformAdminGetWorkspaceDetail:
           Type: Api
@@ -2635,14 +2595,9 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         BillingGetSummary:
           Type: Api
@@ -2675,14 +2630,9 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         BillingGetChargebee:
           Type: Api
@@ -2739,14 +2689,9 @@ Resources:
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
           CHARGEBEE_WEBHOOK_USERNAME: !Ref ChargebeeWebhookUsername
           CHARGEBEE_WEBHOOK_PASSWORD: !Ref ChargebeeWebhookPassword
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         ChargebeeWebhook:
           Type: Api
@@ -2767,14 +2712,9 @@ Resources:
           BETTER_STACK_HEARTBEAT_URL: !Ref BetterStackHeartbeatUrl
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         BillingRetryUsageEventSyncSchedule:
           Type: Schedule
@@ -2847,14 +2787,9 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         PlatformAdminGetBillingAccount:
           Type: Api
@@ -2887,14 +2822,9 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         PlatformAdminCreateBillingAccount:
           Type: Api
@@ -2922,11 +2852,95 @@ Resources:
     Metadata:
       BuildMethod: makefile
 
+  RequestErasureFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/users/requestErasure.lambdaHandler
+      Events:
+        RequestErasure:
+          Type: Api
+          Properties:
+            Path: /users/{id}/erasure
+            Method: post
+    Metadata:
+      BuildMethod: makefile
+
+  PlatformOffboardingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/platformAdmin/offboarding.lambdaHandler
+      Events:
+        GetOffboarding:
+          Type: Api
+          Properties:
+            Path: /platform-admin/workspaces/{workspaceId}/offboarding
+            Method: get
+        ManageOffboarding:
+          Type: Api
+          Properties:
+            Path: /platform-admin/workspaces/{workspaceId}/offboarding
+            Method: post
+    Metadata:
+      BuildMethod: makefile
+
+  ProcessOffboardingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/maintenance/processOffboarding.lambdaHandler
+      Timeout: 900
+      MemorySize: 1024
+      Environment:
+        Variables:
+          SUPPORT_ATTACHMENTS_BUCKET: !Ref SupportAttachmentsBucket
+          OFFBOARDING_POSTHOG_PROJECT: !Ref OffboardingPosthogProject
+          OFFBOARDING_POSTHOG_KEY_PARAM: !Sub "/${AWS::StackName}/offboarding/posthog-key"
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/offboarding/posthog-key"
+            - Effect: Allow
+              Action:
+                - cognito-idp:AdminGetUser
+                - cognito-idp:AdminDeleteUser
+              Resource: !Sub "arn:aws:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${UserPoolId}"
+            - Effect: Allow
+              Action: s3:ListBucketVersions
+              Resource:
+                - !Sub "arn:aws:s3:::${UploadsBucket}"
+                - !Sub "arn:aws:s3:::${ExportsBucket}"
+                - !GetAtt SupportAttachmentsBucket.Arn
+            - Effect: Allow
+              Action:
+                - s3:DeleteObject
+                - s3:DeleteObjectVersion
+              Resource:
+                - !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+                - !Sub "arn:aws:s3:::${ExportsBucket}/exports/*"
+                - !Sub "${SupportAttachmentsBucket.Arn}/attachments/*"
+      Events:
+        ProcessOffboarding:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 minute)
+    Metadata:
+      BuildMethod: makefile
+
   PlatformAdminUpdateFreezesFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: src/
       Handler: controllers/platformAdmin/updateFreezes.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
       Events:
         PlatformAdminUpdateFreezes:
           Type: Api
@@ -3000,14 +3014,9 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         PlatformAdminLinkChargebeeSubscription:
           Type: Api
@@ -3026,14 +3035,9 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         PlatformAdminGetBillingChargebee:
           Type: Api
@@ -3070,14 +3074,9 @@ Resources:
         Variables:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSeatAddonItemPriceId
           CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
-          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSeatAddonItemPriceIdYearly
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
-          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeApproverSeatAddonItemPriceIdYearly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: !Ref ChargebeeSsoAddonItemPriceId
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
-          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: !Ref ChargebeeSsoAddonItemPriceIdYearly
       Events:
         PlatformAdminRecordInvoicePayment:
           Type: Api
@@ -3292,6 +3291,10 @@ Resources:
         - Statement:
             - Effect: Allow
               Action:
+                - cognito-idp:AdminGetUser
+              Resource: !Sub "arn:aws:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${UserPoolId}"
+            - Effect: Allow
+              Action:
                 - s3:PutObject
               Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
       Events:
@@ -3353,6 +3356,25 @@ Resources:
       TreatMissingData: notBreaching
       AlarmActions: [!Ref MonitoringAlertsTopic]
       OKActions: [!Ref MonitoringAlertsTopic]
+
+  OffboardingNeedsAttentionAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasMonitoringAlerts
+    Properties:
+      AlarmName: !Sub "${AWS::StackName}-offboarding-needs-attention"
+      AlarmDescription: Review pending offboarding requests and contract deadlines in Platform admin
+      Namespace: Uprevit
+      MetricName: OffboardingNeedsAttention
+      Dimensions:
+        - Name: Stack
+          Value: !Ref AWS::StackName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref MonitoringAlertsTopic]
 
   ExportJobFailedAlarm:
     Type: AWS::CloudWatch::Alarm

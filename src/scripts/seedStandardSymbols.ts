@@ -1,4 +1,3 @@
-/* eslint-disable require-jsdoc */
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { MongoClient, ServerApiVersion } from 'mongodb';
 import { readFile, stat } from 'node:fs/promises';

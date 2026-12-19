@@ -70,6 +70,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			{
 				_id: new ObjectId(userRecord._id),
 				workspaceId: context.workspaceId,
+				erasureJobId: { $exists: false },
 			},
 			{
 				$set: {
@@ -83,6 +84,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 				},
 			},
 		);
+		if (!user.matchedCount) return ResponseWrapper.conflict('This member is being erased and cannot be updated');
 
 		await recordAuditEvent({
 			workspaceId: context.workspaceId.toString(),

@@ -1,8 +1,8 @@
 import { ObjectId } from 'mongodb';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
-const findOne = jest.fn<() => Promise<unknown>>();
-const findOneAndUpdate = jest.fn<() => Promise<unknown>>();
+const findOne = jest.fn<(...args: unknown[]) => Promise<unknown>>();
+const findOneAndUpdate = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const countDocuments = jest.fn<(filter: Record<string, any>) => Promise<number>>();
 
 jest.mock('../../utils/db', () => ({

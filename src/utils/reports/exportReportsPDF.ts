@@ -40,12 +40,12 @@ const completedSections = (product: ProductForExport): number =>
  */
 export async function generateReportsPDFExport(products: ProductForExport[], context: ReportExportContext = {}): Promise<Buffer | null> {
 	try {
-		const layout = await createPdfLayout('Products report', context.workspaceName);
+		const layout = await createPdfLayout('Products report', context.workspaceName, { hideFirstPageChromeTitle: true });
 		const statuses = [...PRODUCT_STATUSES, ...new Set(products.map((product) => product.status).filter((status) => status && !PRODUCT_STATUSES.includes(status)))];
 
 		layout.titleBlock({
 			heading: 'Products report',
-			meta: [`${products.length} ${products.length === 1 ? 'product' : 'products'}`, layout.generatedAt],
+			meta: [`${products.length} ${products.length === 1 ? 'product' : 'products'}`],
 		});
 
 		layout.filters(describeReportFilters(context));
@@ -64,13 +64,13 @@ export async function generateReportsPDFExport(products: ProductForExport[], con
 		layout.table(
 			[
 				{ label: 'Product', weight: 0.17 },
-				{ label: 'Description', weight: 0.2, maxLines: 3 },
+				{ label: 'Description', weight: 0.17, maxLines: 3 },
 				{ label: 'Status', weight: 0.08 },
 				{ label: 'Version', weight: 0.06, align: 'right' },
 				{ label: 'Target date', weight: 0.09 },
 				{ label: 'Market geography', weight: 0.1 },
 				{ label: 'Class of device', weight: 0.08 },
-				{ label: 'Basic UDI-DI', weight: 0.13 },
+				{ label: 'Basic UDI-DI', weight: 0.16 },
 				{ label: 'Sections done', weight: 0.07, align: 'right' },
 			],
 			products.map((product) => {

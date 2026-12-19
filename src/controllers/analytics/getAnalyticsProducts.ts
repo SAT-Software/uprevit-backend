@@ -1,13 +1,27 @@
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { ANALYTICS_METRICS, AnalyticsMetric, buildDrillDownMatch, parseAnalyticsFilters } from '../../utils/analytics';
 import { getDb } from '../../utils/db';
-import { parseListQuery } from '../../utils/listQuery';
+import { buildListFiltersMatch, ListFilterField, parseListQuery } from '../../utils/listQuery';
 import { logError } from '../../utils/logger';
 import { ResponseWrapper } from '../../utils/responseWrapper';
 import { requireTenantContext } from '../../utils/tenantContext';
 import { withTelemetry } from '../../utils/telemetry';
 
 const UNPAGED_LIMIT = 500;
+
+const FILTER_FIELDS: Record<string, ListFilterField> = {
+	product_name: { path: 'product_name', type: 'text' },
+	product_plan_number: { path: 'product_plan_number', type: 'text' },
+	project_name: { path: 'project_name', type: 'text' },
+	department_name: { path: 'department_name', type: 'text' },
+	status: { path: 'status', type: 'text' },
+	version: { path: 'version', type: 'number' },
+	target_date: { path: 'target_on', type: 'date' },
+	released_at: { path: 'released_at', type: 'date' },
+};
+
+const SORT_FIELDS = Object.keys(FILTER_FIELDS);
+const JOINED_FIELDS = ['project_name', 'department_name'];
 
 /**
  * API endpoint to list the products behind an analytics chart segment.
@@ -27,25 +41,34 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		const metric = query?.metric as AnalyticsMetric;
 		if (!ANALYTICS_METRICS.includes(metric)) return ResponseWrapper.badRequest('Invalid metric');
 
-		const listQuery = parseListQuery({ query, allowedSortFields: ['product_name'], defaultSort: 'product_name' });
+		const listQuery = parseListQuery({ query, allowedSortFields: SORT_FIELDS, defaultSort: 'product_name' });
 		if (listQuery.error) return listQuery.error;
-		const { page, skip, order } = listQuery.value!;
+		const { page, skip, sort, order, filters } = listQuery.value!;
 		const limit = query?.page || query?.limit ? listQuery.value!.limit : UNPAGED_LIMIT;
+
+		const filtersMatch = buildListFiltersMatch(filters, FILTER_FIELDS);
+		if (filtersMatch.error) return filtersMatch.error;
 
 		const db = await getDb();
 		const match = await buildDrillDownMatch(db, parsed.filters, metric, query?.value);
 		if (!match) return ResponseWrapper.badRequest('Invalid value');
 
-		const productMatch = { ...match, workspace_id: parsed.filters.workspaceId };
-		const collection = db.collection('products');
-		const [products, totalCount] = await Promise.all([
-			collection.aggregate([
-				{ $match: productMatch },
-				{ $sort: { product_name: order === 'desc' ? -1 : 1, _id: 1 } },
-				{ $skip: skip },
-				{ $limit: limit },
-				{ $lookup: { from: 'departments', localField: 'department_id', foreignField: '_id', as: 'department' } },
-				{ $lookup: { from: 'projects', localField: 'project_id', foreignField: '_id', as: 'project' } },
+		const sortPath = FILTER_FIELDS[sort]?.path ?? sort;
+		const needsJoin = [sort, ...filters.map((filter) => filter.field)].some((field) => JOINED_FIELDS.includes(field));
+		const joinStages = [
+			{ $lookup: { from: 'departments', localField: 'department_id', foreignField: '_id', as: 'department' } },
+			{ $lookup: { from: 'projects', localField: 'project_id', foreignField: '_id', as: 'project' } },
+			{
+				$addFields: {
+					department_name: { $arrayElemAt: ['$department.department_name', 0] },
+					project_name: { $arrayElemAt: ['$project.project_name', 0] },
+				},
+			},
+		];
+		const [result] = await db
+			.collection('products')
+			.aggregate([
+				{ $match: { ...match, workspace_id: parsed.filters.workspaceId } },
 				{
 					$project: {
 						product_name: 1,
@@ -58,13 +81,27 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 						complete_count: 1,
 						department_id: 1,
 						project_id: 1,
-						department_name: { $arrayElemAt: ['$department.department_name', 0] },
-						project_name: { $arrayElemAt: ['$project.project_name', 0] },
+						target_on: { $convert: { input: '$target_date', to: 'date', onError: null, onNull: null } },
 					},
 				},
-			]).toArray(),
-			collection.countDocuments(productMatch),
-		]);
+				...(needsJoin ? joinStages : []),
+				...(filtersMatch.match ? [{ $match: filtersMatch.match }] : []),
+				{
+					$facet: {
+						rows: [
+							{ $sort: { [sortPath]: order === 'desc' ? -1 : 1, _id: 1 } },
+							{ $skip: skip },
+							{ $limit: limit },
+							...(needsJoin ? [] : joinStages),
+							{ $project: { target_on: 0, department: 0, project: 0 } },
+						],
+						total: [{ $count: 'count' }],
+					},
+				},
+			])
+			.toArray();
+		const products = result?.rows ?? [];
+		const totalCount = result?.total?.[0]?.count ?? 0;
 		const totalPages = Math.ceil(totalCount / limit);
 
 		return ResponseWrapper.success({

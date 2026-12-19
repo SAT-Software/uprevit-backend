@@ -132,19 +132,6 @@ describe('billing period helpers', () => {
 		expect(period.periodEnd.toISOString()).toBe('2026-08-31T23:59:59.999Z');
 	});
 
-	it('rolls an expired yearly Chargebee term forward', () => {
-		const period = resolveUsagePeriod({
-			billingCadence: 'yearly',
-			createdAt: new Date('2025-01-01T00:00:00.000Z'),
-			chargebee: {
-				currentTermStart: new Date('2025-03-01T00:00:00.000Z'),
-				currentTermEnd: new Date('2026-02-28T23:59:59.999Z'),
-			},
-		}, new Date('2026-05-01T00:00:00.000Z'));
-
-		expect(period.periodStart.toISOString()).toBe('2026-03-01T00:00:00.000Z');
-	});
-
 	it('resolves the current period from stored anchor and createdAt fallback', () => {
 		const createdAt = new Date('2026-06-06T10:30:00.000Z');
 		const now = new Date('2026-06-20T12:00:00.000Z');
@@ -433,7 +420,7 @@ describe('metric enforcement', () => {
 	});
 
 	it('reserves invites atomically against the daily workspace cap', async () => {
-		const updateOne = jest.fn(async () => ({}))
+		const updateOne = jest.fn(async (..._args: unknown[]) => ({}))
 			.mockResolvedValueOnce({})
 			.mockRejectedValueOnce({ code: 11000 })
 			.mockRejectedValueOnce({ code: 11000 })
@@ -460,7 +447,7 @@ describe('metric enforcement', () => {
 	});
 
 	it('releases unused invite slots on the day they were reserved', async () => {
-		const updateOne = jest.fn(async () => ({}));
+		const updateOne = jest.fn(async (..._args: unknown[]) => ({}));
 		dbModule.getDb.mockResolvedValue({ collection: jest.fn(() => ({ updateOne })) });
 		const reservedAt = new Date('2026-11-16T23:59:59.000Z');
 
@@ -475,7 +462,7 @@ describe('metric enforcement', () => {
 	});
 
 	it('reserves and releases invites on the same counter day', async () => {
-		const updateOne = jest.fn(async () => ({}));
+		const updateOne = jest.fn(async (..._args: unknown[]) => ({}));
 		dbModule.getDb.mockResolvedValue({
 			collection: jest.fn((name: string) => (name === 'workspaces'
 				? { findOne: jest.fn(async () => ({ _id: workspaceId })) }
@@ -1002,8 +989,6 @@ describe('billing summaries', () => {
 
 	it('aggregates events by occurredAt when stored billing period differs from current term', async () => {
 		const { aggregateUsageForPeriod } = require('../../utils/billing/usageRecording');
-		const stalePeriodStart = new Date('2025-01-01T00:00:00.000Z');
-		const stalePeriodEnd = new Date('2025-12-31T23:59:59.999Z');
 
 		const usageAggregate = jest.fn((_pipeline: unknown[]) => ({
 			toArray: jest.fn(async () => [

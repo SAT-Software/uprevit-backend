@@ -12,18 +12,22 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   # Linting job - runs first and blocks deployment if code quality issues found
   lint:
     name: Lint Code
     runs-on: blacksmith-2vcpu-ubuntu-2404
-    
+    timeout-minutes: 15
+
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: 'npm'
@@ -32,6 +36,11 @@ jobs:
       - name: Install dependencies
         working-directory: src
         run: npm ci
+
+      - name: Audit production dependencies
+        if: github.event_name == 'pull_request'
+        working-directory: src
+        run: npm audit --omit=dev --audit-level=high
 
       - name: Run ESLint
         working-directory: src
@@ -51,12 +60,43 @@ jobs:
           echo "Running Jest unit tests..."
           npm test -- --coverage=false
 
-  # Deploy job - only runs after linting passes
+      - name: Validate Cognito sync scripts and config
+        run: |
+          node --check scripts/sync-cognito-branding.mjs
+          node --check scripts/sync-cognito-custom-message.mjs
+          node --check cognito/custom-message/index.mjs
+          node -e "JSON.parse(require('fs').readFileSync('cognito/branding/settings.json', 'utf8'))"
+
+  sam-validate:
+    name: Validate SAM Template
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+
+      - name: Install AWS SAM CLI
+        run: pip install "aws-sam-cli==1.175.0"
+
+      - name: Validate SAM template
+        run: sam validate --template template.yaml --region us-east-1
+
+  # Deploy job - only runs after linting and SAM validation pass
   deploy:
     name: Deploy to AWS
     runs-on: blacksmith-8vcpu-ubuntu-2404
-    needs: lint
+    needs: [lint, sam-validate]
     if: github.event_name != 'pull_request'
+    timeout-minutes: 30
+    concurrency:
+      group: deploy-${{ github.ref }}
+      cancel-in-progress: false
     environment: ${{ github.ref == 'refs/heads/main' && 'prod' || github.ref == 'refs/heads/demo' && 'demo' || github.ref == 'refs/heads/develop' && 'develop' || 'stage' }}
     env:
       AWS_REGION: us-east-1
@@ -70,14 +110,9 @@ jobs:
       EXPORT_JOB_QUEUE_URL: ${{ vars.EXPORT_JOB_QUEUE_URL }}
       CHARGEBEE_SITE: ${{ vars.CHARGEBEE_SITE }}
       CHARGEBEE_WEBHOOK_USERNAME: ${{ vars.CHARGEBEE_WEBHOOK_USERNAME }}
-      CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID: ${{ vars.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID }}
       CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: ${{ vars.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY }}
-      CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: ${{ vars.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY }}
       CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: ${{ vars.CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY }}
-      CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY: ${{ vars.CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY }}
-      CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID: ${{ vars.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID }}
       CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: ${{ vars.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY }}
-      CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY: ${{ vars.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY }}
       DOCUMENTATION_CLOUDFRONT_DOMAIN: ${{ vars.DOCUMENTATION_CLOUDFRONT_DOMAIN }}
       DOCUMENTATION_CLOUDFRONT_KEY_PAIR_ID: ${{ vars.DOCUMENTATION_CLOUDFRONT_KEY_PAIR_ID }}
       DOCUMENTATION_CLOUDFRONT_PRIVATE_KEY_PARAM: ${{ vars.DOCUMENTATION_CLOUDFRONT_PRIVATE_KEY_PARAM }}
@@ -98,6 +133,7 @@ jobs:
       NEWSLETTER_TOKEN_SECRET_PARAM: ${{ vars.NEWSLETTER_TOKEN_SECRET_PARAM }}
       NEWSLETTER_PHYSICAL_ADDRESS: ${{ vars.NEWSLETTER_PHYSICAL_ADDRESS }}
       MONITORING_ALERT_EMAIL: ${{ vars.MONITORING_ALERT_EMAIL }}
+      OFFBOARDING_POSTHOG_PROJECT: ${{ vars.OFFBOARDING_POSTHOG_PROJECT }}
     
     permissions:
       id-token: write
@@ -105,17 +141,17 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           # PASTE THE ARN OF THE ROLE YOU CREATED IN AWS HERE
           role-to-assume: arn:aws:iam::940900040930:role/GitHubActionsSamDeployRole
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: 'npm'
@@ -126,12 +162,12 @@ jobs:
         run: npm ci --omit=dev
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
 
       - name: Install AWS SAM CLI
-        run: pip install aws-sam-cli
+        run: pip install "aws-sam-cli==1.175.0"
 
       - name: Validate deploy configuration
         run: |
@@ -184,14 +220,9 @@ jobs:
               "ChargebeeApiKey": os.environ.get("CHARGEBEE_API_KEY", ""),
               "ChargebeeWebhookUsername": os.environ.get("CHARGEBEE_WEBHOOK_USERNAME", ""),
               "ChargebeeWebhookPassword": os.environ.get("CHARGEBEE_WEBHOOK_PASSWORD", ""),
-              "ChargebeeSeatAddonItemPriceId": os.environ.get("CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID", ""),
               "ChargebeeSeatAddonItemPriceIdMonthly": os.environ.get("CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY", ""),
-              "ChargebeeSeatAddonItemPriceIdYearly": os.environ.get("CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY", ""),
               "ChargebeeApproverSeatAddonItemPriceIdMonthly": os.environ.get("CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY", ""),
-              "ChargebeeApproverSeatAddonItemPriceIdYearly": os.environ.get("CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_YEARLY", ""),
-              "ChargebeeSsoAddonItemPriceId": os.environ.get("CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID", ""),
               "ChargebeeSsoAddonItemPriceIdMonthly": os.environ.get("CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY", ""),
-              "ChargebeeSsoAddonItemPriceIdYearly": os.environ.get("CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY", ""),
               "SesFromAddress": os.environ.get("SES_FROM_ADDRESS", ""),
               "AppBaseUrl": os.environ.get("APP_BASE_URL", ""),
               "SupportReviewerEmailsParam": os.environ.get("SUPPORT_REVIEWER_EMAILS_PARAM", ""),
@@ -207,6 +238,7 @@ jobs:
               "NewsletterTurnstileSecretParam": os.environ.get("NEWSLETTER_TURNSTILE_SECRET_PARAM", ""),
               "NewsletterTokenSecretParam": os.environ.get("NEWSLETTER_TOKEN_SECRET_PARAM", ""),
               "NewsletterPhysicalAddress": os.environ.get("NEWSLETTER_PHYSICAL_ADDRESS", ""),
+              "OffboardingPosthogProject": os.environ.get("OFFBOARDING_POSTHOG_PROJECT", ""),
           }
           always_set = {
               "MonitoringAlertEmail": os.environ.get("MONITORING_ALERT_EMAIL", ""),
@@ -232,3 +264,17 @@ jobs:
             --no-fail-on-empty-changeset \
             --parameter-overrides \
             "${parameter_overrides[@]}"
+
+      - name: Sync Cognito Managed Login Branding
+        run: |
+          node scripts/sync-cognito-branding.mjs \
+            --user-pool-id "$USER_POOL_ID" \
+            --client-id "$CLIENT_ID" \
+            --region "${{ env.AWS_REGION }}"
+
+      - name: Sync Cognito Custom Message Emails
+        run: |
+          node scripts/sync-cognito-custom-message.mjs \
+            --user-pool-id "$USER_POOL_ID" \
+            --app-base-url "$APP_BASE_URL" \
+            --region "${{ env.AWS_REGION }}"

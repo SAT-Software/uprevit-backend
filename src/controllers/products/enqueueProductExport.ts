@@ -60,6 +60,9 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		}
 
 		format = body.format as ExportJobFormat;
+		if (target === 'product' && format === 'excel') {
+			return ResponseWrapper.badRequest('Full product Excel export is not supported. Use PDF or export a specific workbook tab.');
+		}
 
 		const tenantResult = await requireTenantContext(event);
 		if (!tenantResult.ok) return tenantResult.response;

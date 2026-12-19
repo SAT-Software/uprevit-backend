@@ -2,9 +2,9 @@ import { getChargebeeApiKey, getChargebeeSite, isChargebeeConfigured } from '../
 
 export { isChargebeeConfigured };
 
-const BYTES_PER_MB = 1024 * 1024;
+const BYTES_PER_GB = 1024 * 1024 * 1024;
 
-export const bytesToUploadMb = (bytes: number): number => bytes / BYTES_PER_MB;
+export const bytesToUploadGb = (bytes: number): number => bytes / BYTES_PER_GB;
 
 export const ingestUsageEvent = async ({
 	subscriptionId,
@@ -78,6 +78,6 @@ export const ingestUploadUsageEvent = async ({
 		subscriptionId,
 		deduplicationId,
 		usageTimestamp,
-		properties: { upload_mb: bytesToUploadMb(uploadBytes) },
+		properties: { uploads: bytesToUploadGb(uploadBytes) },
 	});
 };

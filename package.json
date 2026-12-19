@@ -1,5 +1,5 @@
 {
-  "version": "0.12.0",
+  "version": "0.13.0",
   "scripts": {
     "install:src": "npm ci --prefix src --no-audit --no-fund",
     "reinstall:src": "rm -rf src/node_modules && npm run install:src",
@@ -11,7 +11,10 @@
     "dev:infra:watch": "bash scripts/sam-infra-sync.sh --watch",
     "deploy": "sam deploy --stack-name uprevit-test --region us-east-1 --no-confirm-changeset",
     "prepare:sam-env": "node scripts/prepare-sam-env.mjs",
-    "start:local": "npm run prepare:sam-env && AWS_PROFILE=uprevit-amit sam local start-api --env-vars .sam-local-env.json",
-    "bootstrap:platform-admin": "npm --prefix src run bootstrap:platform-admin --"
+    "start:local": "npm run prepare:sam-env && sam local start-api --env-vars .sam-local-env.json",
+    "bootstrap:platform-admin": "npm --prefix src run bootstrap:platform-admin --",
+    "cognito:sync-branding": "node scripts/sync-cognito-branding.mjs",
+    "cognito:sync-emails": "node scripts/sync-cognito-custom-message.mjs",
+    "cognito:sync-refresh-rotation": "node scripts/sync-cognito-refresh-rotation.mjs"
   }
 }

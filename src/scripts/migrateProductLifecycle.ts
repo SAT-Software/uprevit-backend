@@ -1,4 +1,3 @@
-/* eslint-disable require-jsdoc */
 import { AnyBulkWriteOperation, Collection, Db, MongoClient, ObjectId, ServerApiVersion } from 'mongodb';
 import type { Product } from '../models/product';
 import { AUDIT_LOG_V2_COLLECTION, type AuditLogV2 } from '../models/auditLogV2';

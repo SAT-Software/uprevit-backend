@@ -34,12 +34,8 @@ const mockListChargebeeInvoicesForCustomer = listChargebeeInvoicesForCustomer as
 >;
 
 const clearAddonEnv = () => {
-	delete process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID;
 	delete process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY;
-	delete process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY;
-	delete process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID;
 	delete process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY;
-	delete process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY;
 };
 
 describe('chargebee webhooks mirror', () => {
@@ -68,9 +64,7 @@ describe('chargebee webhooks mirror', () => {
 
 	beforeEach(() => {
 		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY = 'seat-addon-monthly';
-		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY = 'User-Seats-USD-Yearly';
 		process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY = 'sso-addon-monthly';
-		process.env.CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_YEARLY = 'sso-addon-yearly';
 	});
 
 	afterEach(() => {
@@ -102,31 +96,16 @@ describe('chargebee webhooks mirror', () => {
 		expect(update.billingCadence).toBe('monthly');
 	});
 
-	it('resolves seats from configured yearly item price ID', () => {
-		const update = buildChargebeeMirrorUpdate(baseAccount, {
-			id: 'sub_123',
-			customer_id: 'cust_123',
-			status: 'active',
-			subscription_items: [
-				{ item_price_id: 'uprevit-platform-USD-Yearly', item_type: 'plan', quantity: 1 },
-				{ item_price_id: 'User-Seats-USD-Yearly', item_type: 'addon', quantity: 5 },
-			],
-		});
-
-		expect(update.limits?.seats).toBe(5);
-	});
-
 	it('keeps fallback seats when configured IDs do not match subscription items', () => {
 		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY = 'wrong-seat-addon-id';
-		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_YEARLY = 'also-wrong';
 
 		const update = buildChargebeeMirrorUpdate(baseAccount, {
 			id: 'sub_123',
 			customer_id: 'cust_123',
 			status: 'active',
 			subscription_items: [
-				{ item_price_id: 'uprevit-platform-USD-Yearly', item_type: 'plan', quantity: 1 },
-				{ item_price_id: 'User-Seats-USD-Yearly', item_type: 'addon', quantity: 9 },
+				{ item_price_id: 'uprevit-platform-USD-Monthly', item_type: 'plan', quantity: 1 },
+				{ item_price_id: 'User-Seats-USD-Monthly', item_type: 'addon', quantity: 9 },
 			],
 		});
 
@@ -141,8 +120,8 @@ describe('chargebee webhooks mirror', () => {
 			customer_id: 'cust_123',
 			status: 'active',
 			subscription_items: [
-				{ item_price_id: 'uprevit-platform-USD-Yearly', item_type: 'plan', quantity: 1 },
-				{ item_price_id: 'User-Seats-USD-Yearly', item_type: 'addon', quantity: 8 },
+				{ item_price_id: 'uprevit-platform-USD-Monthly', item_type: 'plan', quantity: 1 },
+				{ item_price_id: 'User-Seats-USD-Monthly', item_type: 'addon', quantity: 8 },
 			],
 		});
 
@@ -157,26 +136,11 @@ describe('chargebee webhooks mirror', () => {
 			customer_id: 'cust_123',
 			status: 'active',
 			subscription_items: [
-				{ item_price_id: 'uprevit-platform-USD-Yearly', item_type: 'plan', quantity: 1 },
+				{ item_price_id: 'uprevit-platform-USD-Monthly', item_type: 'plan', quantity: 1 },
 			],
 		});
 
 		expect(update.limits?.seats).toBe(5);
-	});
-
-	it('matches SSO addon from yearly configured item price ID', () => {
-		const update = buildChargebeeMirrorUpdate(baseAccount, {
-			id: 'sub_123',
-			customer_id: 'cust_123',
-			status: 'active',
-			subscription_items: [
-				{ item_price_id: 'platform-yearly', item_type: 'plan', quantity: 1 },
-				{ item_price_id: 'sso-addon-yearly', item_type: 'addon', quantity: 1 },
-			],
-		});
-
-		expect(update.limits?.ssoAllowed).toBe(true);
-		expect(update.sso?.enabled).toBe(true);
 	});
 
 	it('keeps the stored past due flag when no invoice state is given', () => {
@@ -207,7 +171,8 @@ describe('chargebee webhooks mirror', () => {
 	});
 
 	it('handles legacy billing accounts without sso field', () => {
-		const { sso: _sso, ...legacyAccount } = baseAccount;
+		const legacyAccount: Partial<typeof baseAccount> = { ...baseAccount };
+		delete legacyAccount.sso;
 
 		const update = buildChargebeeMirrorUpdate(legacyAccount as BillingAccount & { _id: ObjectId }, {
 			id: 'sub_123',
@@ -228,10 +193,10 @@ describe('resolveSubscriptionSeatQuantity', () => {
 	it('matches any configured seat item price ID', () => {
 		const seats = resolveSubscriptionSeatQuantity(
 			[
-				{ item_price_id: 'platform-yearly', item_type: 'plan', quantity: 1 },
-				{ item_price_id: 'seat-addon-yearly', item_type: 'addon', quantity: 7 },
+				{ item_price_id: 'platform-monthly', item_type: 'plan', quantity: 1 },
+				{ item_price_id: 'seat-addon-legacy', item_type: 'addon', quantity: 7 },
 			],
-			['seat-addon-monthly', 'seat-addon-yearly'],
+			['seat-addon-monthly', 'seat-addon-legacy'],
 			3,
 		);
 
@@ -363,7 +328,7 @@ describe('syncPastDueFromChargebee', () => {
 	});
 
 	it('uses open invoice balances instead of due_invoices_count', async () => {
-		const updateOne = jest.fn<() => Promise<unknown>>().mockResolvedValue({ acknowledged: true });
+		const updateOne = jest.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue({ acknowledged: true });
 		const findOne = jest.fn<() => Promise<unknown>>()
 			.mockResolvedValueOnce(account)
 			.mockResolvedValueOnce({ ...account, pastDue: true, status: 'past_due' });
@@ -401,7 +366,7 @@ describe('syncPastDueFromChargebee', () => {
 	});
 
 	it('clears past due when invoices have no amount due despite due_invoices_count', async () => {
-		const updateOne = jest.fn<() => Promise<unknown>>().mockResolvedValue({ acknowledged: true });
+		const updateOne = jest.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue({ acknowledged: true });
 		const findOne = jest.fn<() => Promise<unknown>>()
 			.mockResolvedValueOnce(account)
 			.mockResolvedValueOnce({ ...account, pastDue: false, status: 'active' });
@@ -444,8 +409,8 @@ describe('claimChargebeeWebhook', () => {
 	});
 
 	const mockCollection = ({
-		insertOne = jest.fn<() => Promise<unknown>>().mockRejectedValue({ code: 11000 }),
-		findOneAndUpdate = jest.fn<() => Promise<unknown>>().mockResolvedValue(null),
+		insertOne = jest.fn<(...args: unknown[]) => Promise<unknown>>().mockRejectedValue({ code: 11000 }),
+		findOneAndUpdate = jest.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue(null),
 		findOne = jest.fn<() => Promise<unknown>>().mockResolvedValue({ status: 'processed' }),
 	} = {}) => {
 		mockGetDb.mockResolvedValue({
@@ -460,7 +425,7 @@ describe('claimChargebeeWebhook', () => {
 	};
 
 	it('returns claimed on first insert', async () => {
-		const { insertOne } = mockCollection({ insertOne: jest.fn<() => Promise<unknown>>().mockResolvedValue({ acknowledged: true }) });
+		const { insertOne } = mockCollection({ insertOne: jest.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue({ acknowledged: true }) });
 
 		await expect(claimChargebeeWebhook('evt_1', 'invoice_generated')).resolves.toBe('claimed');
 		expect(insertOne).toHaveBeenCalledWith(expect.objectContaining({ eventId: 'evt_1', status: 'processing' }));
@@ -481,7 +446,7 @@ describe('claimChargebeeWebhook', () => {
 	it('reclaims a stale processing lease', async () => {
 		const now = new Date('2026-11-12T10:00:00.000Z');
 		const { findOneAndUpdate } = mockCollection({
-			findOneAndUpdate: jest.fn<() => Promise<unknown>>().mockResolvedValue({ eventId: 'evt_1' }),
+			findOneAndUpdate: jest.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue({ eventId: 'evt_1' }),
 		});
 
 		await expect(claimChargebeeWebhook('evt_1', 'invoice_generated', now)).resolves.toBe('claimed');

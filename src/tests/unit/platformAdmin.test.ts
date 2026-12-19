@@ -141,12 +141,11 @@ const setupDualHatOperator = (getCollection: (name: string) => CollectionMocks[s
 };
 
 describe('platformAdmin', () => {
-	let collections: CollectionMocks;
 	let getCollection: (name: string) => CollectionMocks[string];
 
 	beforeEach(() => {
 		jest.clearAllMocks();
-		({ collections, getCollection } = createDb());
+		({ getCollection } = createDb());
 		setupDualHatOperator(getCollection);
 	});
 
@@ -506,6 +505,48 @@ describe('platformAdmin', () => {
 			expect(response.statusCode).toBe(400);
 			const body = JSON.parse(response.body);
 			expect(body.message).toContain('periodStart');
+			expect(getCollection('billingAccounts').findOneAndUpdate).not.toHaveBeenCalled();
+		});
+
+		it('rejects non-monthly billingCadence updates', async () => {
+			const workspaceId = new ObjectId();
+			mockValidOperatorAuth();
+
+			getCollection('workspaces').findOne.mockResolvedValue({
+				_id: workspaceId,
+				workspaceName: 'Acme',
+			});
+			getCollection('billingAccounts').findOne.mockResolvedValue({
+				_id: new ObjectId(),
+				workspaceId,
+				status: 'active',
+				limits: {
+					enabled: true,
+					enforcementMode: 'block',
+					seats: 5,
+					exports: 100,
+					uploadGb: 10,
+					ssoAllowed: false,
+				},
+				billingCadence: 'monthly',
+				currency: 'USD',
+				netTermDays: 30,
+				paymentMode: 'offline_wire',
+				sso: { enabled: false },
+				pastDue: false,
+				createdAt: new Date(),
+				updatedAt: new Date(),
+			});
+
+			const response = await updateBillingAccountHandler(buildEvent({
+				httpMethod: 'PUT',
+				pathParameters: { workspaceId: workspaceId.toString() },
+				body: JSON.stringify({ billingCadence: 'yearly' }),
+			}));
+
+			expect(response.statusCode).toBe(400);
+			const body = JSON.parse(response.body);
+			expect(body.message).toContain('monthly');
 			expect(getCollection('billingAccounts').findOneAndUpdate).not.toHaveBeenCalled();
 		});
 	});

@@ -45,10 +45,8 @@ export const parseOptionalIsoDate = (
 	return { ok: true, date };
 };
 
-const cadenceMonths = (cadence: BillingCadence): number => (cadence === 'yearly' ? 12 : 1);
-
 export const endOfBillingPeriod = (periodStart: Date, cadence: BillingCadence): Date => {
-	const nextPeriodStart = addUtcMonths(periodStart, cadenceMonths(cadence));
+	const nextPeriodStart = addUtcMonths(periodStart, 1);
 	return new Date(nextPeriodStart.getTime() - 1);
 };
 
@@ -61,7 +59,7 @@ export const computeBillingPeriodFromAnchor = (
 	let periodEnd = endOfBillingPeriod(periodStart, cadence);
 
 	while (now.getTime() > periodEnd.getTime()) {
-		periodStart = addUtcMonths(periodStart, cadenceMonths(cadence));
+		periodStart = addUtcMonths(periodStart, 1);
 		periodEnd = endOfBillingPeriod(periodStart, cadence);
 	}
 

@@ -166,7 +166,9 @@ export const getAnalytics = async (db: Db, filters: AnalyticsFilters) => {
 	const calendarTo = new Date(today.getTime() + CALENDAR_FUTURE_DAYS * DAY_MS);
 	const months = monthsBetween(filters.from, filters.to);
 
-	const [current, released, created, assignments] = await Promise.all([
+	const previousFrom = new Date(filters.from.getTime() - (filters.to.getTime() - filters.from.getTime()));
+
+	const [current, released, created, assignments, releasedPrevious] = await Promise.all([
 		products
 			.find(currentMatch(filters), {
 				projection: {
@@ -183,6 +185,7 @@ export const getAnalytics = async (db: Db, filters: AnalyticsFilters) => {
 			.toArray(),
 		createdProductIds(db, filters, filters.from, filters.to),
 		pendingAssignments(db, filters.workspaceId),
+		products.countDocuments(releasedMatch(filters, previousFrom, filters.from)),
 	]);
 
 	const scopedIds = new Set(current.map((product) => String(product._id)));
@@ -191,6 +194,9 @@ export const getAnalytics = async (db: Db, filters: AnalyticsFilters) => {
 	const overdue = active.filter((product) => (dueDate(product.target_date) ?? today) < today);
 	const releasedInRange = released.filter((product) => product.released_at >= filters.from);
 	const withTarget = releasedInRange.filter((product) => dueDate(product.target_date));
+	const onTime = withTarget.filter(
+		(product) => product.released_at < new Date(startOfDay(new Date(product.target_date)).getTime() + DAY_MS),
+	).length;
 
 	const createdAt = new Map(created.map((event) => [String(event.productId), event.occurredAt]));
 	const missingCreation = releasedInRange.filter((product) => !createdAt.has(String(product._id)));
@@ -252,10 +258,10 @@ export const getAnalytics = async (db: Db, filters: AnalyticsFilters) => {
 		tiles: {
 			in_progress: active.length,
 			released: releasedInRange.length,
-			on_time_rate: withTarget.length
-				? withTarget.filter((product) => product.released_at < new Date(startOfDay(new Date(product.target_date)).getTime() + DAY_MS)).length /
-					withTarget.length
-				: null,
+			released_previous: releasedPrevious,
+			on_time_rate: withTarget.length ? onTime / withTarget.length : null,
+			on_time_count: onTime,
+			on_time_total: withTarget.length,
 			median_days_to_release: median(daysToRelease),
 			pending_approvals: pendingByApprover.reduce((sum, entry) => sum + entry.count, 0),
 			overdue: overdue.length,

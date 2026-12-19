@@ -18,7 +18,6 @@ jest.mock('../../utils/exportPDF', () => ({
 }));
 
 jest.mock('../../utils/exportExcel', () => ({
-	generateProductExcelExport: jest.fn(),
 	generateWorkbookTabExcelExport: jest.fn(),
 }));
 

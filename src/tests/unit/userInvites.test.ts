@@ -57,7 +57,7 @@ const buildEvent = (body: unknown, pathParameters: Record<string, string> | null
 const mockUsers = (existing: Record<string, unknown> | null) => {
 	const users = {
 		findOne: jest.fn(async () => existing),
-		insertOne: jest.fn(async () => ({ insertedId: new ObjectId() })),
+		insertOne: jest.fn(async (..._args: unknown[]) => ({ insertedId: new ObjectId() })),
 		deleteOne: jest.fn(),
 	};
 	getDb.mockResolvedValue({

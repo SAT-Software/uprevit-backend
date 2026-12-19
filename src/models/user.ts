@@ -17,6 +17,9 @@ export type User = {
 	isManager?: boolean;
 	location?: string;
 	cognitoSub: string;
+	previousSubs?: string[];
+	reactivatingUntil?: Date;
+	erasureJobId?: ObjectId;
 	workspaceId: ObjectId | null;
 	status: 'invited' | 'active' | 'inactive';
 	removedAt?: Date;

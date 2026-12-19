@@ -63,8 +63,11 @@ export type MetricLimitCheck = {
 	reason?: string;
 };
 
+export const isContractEnded = (workspace: Workspace): boolean =>
+	Boolean(workspace.endedAt && workspace.endedAt.getTime() <= Date.now());
+
 export const isWorkspaceAccessFrozen = (workspace: Workspace): boolean =>
-	Boolean(workspace.workspaceAccessFreeze?.enabled);
+	isContractEnded(workspace) || Boolean(workspace.workspaceAccessFreeze?.enabled);
 
 export const isWorkspaceUsageFrozen = (workspace: Workspace): boolean =>
 	Boolean(workspace.workspaceUsageFreeze?.enabled);
@@ -76,10 +79,11 @@ export const getWorkspaceById = async (workspaceId: ObjectId): Promise<Workspace
 
 export const assertWorkspaceAccessAllowed = async (
 	workspaceId: ObjectId,
+	allowAccessFrozen = false,
 ): Promise<{ allowed: true } | { allowed: false; reason: string }> => {
 	const workspace = await getWorkspaceById(workspaceId);
 	if (!workspace) return { allowed: false, reason: 'Workspace not found' };
-	if (isWorkspaceAccessFrozen(workspace)) {
+	if (isContractEnded(workspace) || (!allowAccessFrozen && isWorkspaceAccessFrozen(workspace))) {
 		return { allowed: false, reason: 'Workspace access is frozen' };
 	}
 	return { allowed: true };

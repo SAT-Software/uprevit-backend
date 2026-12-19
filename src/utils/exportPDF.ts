@@ -2,7 +2,7 @@ import { PDFDocument } from "pdf-lib";
 import { Product } from "../models/product";
 import transformUniverExcelData, { columnToLetter } from "./transformUniverExcelData";
 import { logError } from "./logger";
-import { formatExportDate, listText, statusLabel, yesNo } from "./exportFormatting";
+import { formatExportDate, listText, statusLabel, statusTone, yesNo } from "./exportFormatting";
 import { CONTENT_WIDTH, PdfCell, PdfColumn, PdfImageAsset, createPdfLayout } from "./pdfLayout";
 import {
 	fetchExportImage,
@@ -16,7 +16,7 @@ import {
 } from "./productExportAssets";
 
 const IMAGE_EMBED_CONCURRENCY = 5;
-const MIN_WORKBOOK_COLUMN_WIDTH = 56;
+const MIN_WORKBOOK_COLUMN_WIDTH = 64;
 const MAX_WORKBOOK_COLUMN_WIDTH = 260;
 const COLUMN_TYPE_LABELS: Record<string, string> = { constant: "Constant", variable: "Variable", na: "N/A" };
 
@@ -135,7 +135,13 @@ const renderWorkbookSections = (layout: Awaited<ReturnType<typeof createPdfLayou
 			const groups = groupWorkbookColumns(widths);
 			groups.forEach((group, groupIndex) => {
 				const start = group[groupIndex === 0 ? 0 : 1] ?? group[0];
-				const caption = groups.length > 1 ? `Columns ${columnToLetter(start)}–${columnToLetter(group[group.length - 1])} of ${colCount}` : `${bodyRows.length} ${bodyRows.length === 1 ? "row" : "rows"}`;
+				const end = group[group.length - 1];
+				const rangeLabel = start === end
+					? `Column ${columnToLetter(start)} of ${colCount}`
+					: `Columns ${columnToLetter(start)}–${columnToLetter(end)} of ${colCount}`;
+				const caption = groups.length > 1
+					? `${rangeLabel}${groupIndex > 0 ? " (with Col A)" : ""}`
+					: `${bodyRows.length} ${bodyRows.length === 1 ? "row" : "rows"}`;
 				layout.subheading(sheet.name, caption);
 				layout.table(
 					group.map((col) => ({
@@ -149,6 +155,7 @@ const renderWorkbookSections = (layout: Awaited<ReturnType<typeof createPdfLayou
 						minRowHeights: bodyRows.map((_, index) => (sheet.rowHeights?.[index + headerOffset] ?? 0) * 0.75),
 						emptyText: "No rows in this sheet.",
 						hideHeader: headerOffset === 0,
+						repeatSubheading: { label: `${sheet.name} (cont.)`, caption },
 					},
 				);
 			});
@@ -165,8 +172,18 @@ const renderWorkbookSections = (layout: Awaited<ReturnType<typeof createPdfLayou
  */
 export async function generateWorkbookTabPDFExport(product: Product, target: WorkbookTabTarget, workspaceName = "") {
 	try {
-		const layout = await createPdfLayout(product.product_name || "Untitled product", workspaceName);
+		const productName = product.product_name || "Untitled product";
 		const { title, source } = WORKBOOK_TAB_SOURCES[target];
+		const layout = await createPdfLayout(`${productName} — ${title}`, workspaceName, { hideFirstPageChromeTitle: true });
+		layout.titleBlock({
+			heading: productName,
+			meta: [
+				title,
+				product.product_plan_number ? `Plan ${product.product_plan_number}` : "",
+				product.version ? `v${product.version}` : "",
+			],
+			...(product.status ? { statusPill: { text: statusLabel(product.status), tone: statusTone(product.status) } } : {}),
+		});
 		renderWorkbookSections(layout, [{ title, sheets: transformUniverExcelData(source(product), true).sheets }]);
 		return await layout.finish();
 	} catch (error) {
@@ -186,10 +203,19 @@ export async function generateWorkbookTabPDFExport(product: Product, target: Wor
 export async function generateProductPDFExport(productData: Product, workspaceName = "") {
 	try {
 		const productName = productData.product_name || "Untitled product";
-		const layout = await createPdfLayout(productName, workspaceName);
+		const layout = await createPdfLayout(productName, workspaceName, { hideFirstPageChromeTitle: true });
 		const signedUrlMap = await loadSignedUrlMap(productData);
 		const graphics = productData.symbols_graphics?.data || [];
-		const byEntity = (entity: string) => graphics.filter((item) => item.entity === entity);
+		const byEntity = (...entities: string[]) => graphics.filter((item) => entities.includes(item.entity));
+		layout.titleBlock({
+			heading: productName,
+			meta: [
+				productData.product_plan_number ? `Plan ${productData.product_plan_number}` : "",
+				productData.version ? `v${productData.version}` : "",
+				productData.target_date ? `Target ${formatExportDate(productData.target_date)}` : "",
+			],
+			...(productData.status ? { statusPill: { text: statusLabel(productData.status), tone: statusTone(productData.status) } } : {}),
+		});
 		const labelComponents = productData.label_components?.data || [];
 		const labelTags = productData.label_tags?.data || [];
 		const imageUrls = new Map<object, string | undefined>([
@@ -297,7 +323,7 @@ export async function generateProductPDFExport(productData: Product, workspaceNa
 		section(
 			"Other components",
 			[{ label: "Image", weight: 0.18, imageHeight: 90 }, { label: "Name", weight: 0.22 }, { label: "Label presence", weight: 0.25 }, { label: "Description", weight: 0.35 }],
-			byEntity("Other Components").map((item) => [imageCell(item), { text: item.text }, { text: listText(item.label_presence) }, { text: item.description }]),
+			byEntity("Other Components", "OtherComponents").map((item) => [imageCell(item), { text: item.text }, { text: listText(item.label_presence) }, { text: item.description }]),
 			"No other components added.",
 		);
 

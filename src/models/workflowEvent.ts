@@ -10,6 +10,7 @@ export type WorkflowEventType =
 	| 'content_changed'
 	| 'changes_requested'
 	| 'change_request_addressed'
+	| 'discussion_replied'
 	| 'approver_replaced'
 	| 'approver_unavailable'
 	| 'reminder_sent'

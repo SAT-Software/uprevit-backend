@@ -5,7 +5,9 @@ import { WORKFLOW_DISCUSSION_COLLECTION, type WorkflowDiscussionItem } from '../
 import { withTransaction } from '../../utils/db';
 import { logError } from '../../utils/logger';
 import { ResponseWrapper } from '../../utils/responseWrapper';
-import { canAddressRequest, getProductTeamIds, lockActiveWorkflow, scopeLabel, workflowDiscussion } from '../../utils/workflowDiscussion';
+import {
+	canAddressRequest, getProductTeamIds, lockActiveWorkflow, markFormerMembers, scopeLabel, workflowDiscussion,
+} from '../../utils/workflowDiscussion';
 import { parseJsonObject } from '../../utils/workflowInput';
 import {
 	WorkflowConflictError,
@@ -96,7 +98,8 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			tab: 'discussion',
 		});
 
-		return ResponseWrapper.success({ message: 'Change request addressed', item: addressed });
+		const [masked] = await markFormerMembers(db, context.workspaceId, [addressed]);
+		return ResponseWrapper.success({ message: 'Change request addressed', item: masked });
 	} catch (err) {
 		if (err instanceof SyntaxError) return ResponseWrapper.badRequest('Invalid JSON in request body');
 		if (err instanceof WorkflowConflictError) return ResponseWrapper.conflict(err.message);

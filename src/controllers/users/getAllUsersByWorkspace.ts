@@ -70,7 +70,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		const collection = db.collection<User>('users');
 
 		const [users, totalCount] = await Promise.all([
-			collection.find(queryFilter).sort(sortObj).skip(skip).limit(limit).toArray(),
+			collection.find(queryFilter, { projection: { previousSubs: 0, erasureJobId: 0, reactivatingUntil: 0 } }).sort(sortObj).skip(skip).limit(limit).toArray(),
 			collection.countDocuments(queryFilter),
 		]);
 
