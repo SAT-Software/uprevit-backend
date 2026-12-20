@@ -518,11 +518,14 @@ export type WorkspaceExportSummary = {
  * @param {ObjectId} workspaceId Workspace id
  * @return {Promise<WorkspaceExportSummary | null>} Export summary, or null when none exists
  */
-export const getLatestWorkspaceExport = async (workspaceId: ObjectId): Promise<WorkspaceExportSummary | null> => {
+export const getLatestWorkspaceExport = async (
+	workspaceId: ObjectId,
+	{ withDownloads = true } = {},
+): Promise<WorkspaceExportSummary | null> => {
 	const job = await (await jobs()).find({ workspaceId, target: 'workspace' }).sort({ createdAt: -1 }).limit(1).next() as ExportJobDocument | null;
 	const state = job?.workspaceExport;
 	if (!job || !state) return null;
-	const downloadable = job.status === 'completed' && job.s3Key && job.expiresAt.getTime() > Date.now();
+	const downloadable = withDownloads && job.status === 'completed' && job.s3Key && job.expiresAt.getTime() > Date.now();
 	const stale = job.activeWorkspaceExport && job.updatedAt.getTime() < Date.now() - STALE_WORKSPACE_EXPORT_MS;
 	const archives = state.archives ?? [{ s3Key: job.s3Key!, fileName: job.fileName! }];
 	const downloads = downloadable ? await Promise.all(archives.map(async ({ s3Key, fileName }) => ({

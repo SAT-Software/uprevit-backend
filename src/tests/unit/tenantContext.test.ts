@@ -92,6 +92,19 @@ describe('tenantContext', () => {
 			}
 		});
 
+		it('marks views as read-only and downloads or edits as changes', async () => {
+			authUtils.authenticateRequest.mockResolvedValue({ isValid: true, payload: { sub: 'cognito-sub' }, token: 'token' });
+			authenticatedUser.getAuthenticatedUserContext.mockResolvedValue({ userId, workspaceId, userType: 'user' });
+			const enforcement = jest.requireMock('../../utils/billing/enforcement') as any;
+
+			await requireTenantContext({ ...event, httpMethod: 'GET', resource: '/products' });
+			await requireTenantContext({ ...event, httpMethod: 'POST', resource: '/reports/query' });
+			await requireTenantContext({ ...event, httpMethod: 'GET', resource: '/reports/exports/jobs/{jobId}/download' });
+			await requireTenantContext({ ...event, httpMethod: 'PATCH', resource: '/products/{productId}' });
+
+			expect(enforcement.assertWorkspaceAccessAllowed.mock.calls.map((call: unknown[]) => call[2])).toEqual([true, true, false, false]);
+		});
+
 		it('drops the admin group when the member is no longer an Admin', async () => {
 			authUtils.authenticateRequest.mockResolvedValue({
 				isValid: true,

@@ -39,7 +39,7 @@ export const canEditProduct = (user: ProductActor, product: ProductTeam) =>
 export const canManageProductTeam = (user: ProductActor, product: ProductTeam) =>
 	['owner', 'admin'].includes(getProductRole(user, product));
 
-type CapabilityActor = Pick<TenantContext, 'userId' | 'cognitoGroups' | 'userType'>;
+type CapabilityActor = Pick<TenantContext, 'userId' | 'cognitoGroups' | 'userType' | 'paused'>;
 type CapabilityProduct = ProductTeam & Pick<Product, 'status' | 'is_archived' | 'is_latest'> & Partial<Pick<Product, typeof COMPLETION_TABS[number]>>;
 
 export type ProductCapabilities = {
@@ -56,6 +56,7 @@ export type ProductCapabilities = {
 
 const contentLockReason = (actor: CapabilityActor, product: CapabilityProduct, role: ProductRole) => {
 	if (!canEditWorkspaceData(actor)) return READ_ONLY_MESSAGE;
+	if (actor.paused) return 'Workspace is paused';
 	if (role === 'viewer') return PRODUCT_EDIT_FORBIDDEN_MESSAGE;
 	if (product.is_archived) return ARCHIVED_PRODUCT_MESSAGE;
 	if (product.status === 'released') return "Released versions can't be edited. Create a new version to make changes.";
@@ -71,7 +72,7 @@ const contentLockReason = (actor: CapabilityActor, product: CapabilityProduct, r
  */
 export const getProductCapabilities = (actor: CapabilityActor, product: CapabilityProduct): ProductCapabilities => {
 	const role = getProductRole(actor, product);
-	const isEditor = canEditWorkspaceData(actor);
+	const isEditor = canEditWorkspaceData(actor) && !actor.paused;
 	const isAdmin = isEditor && isWorkspaceAdmin(actor.cognitoGroups);
 	const lockedReason = contentLockReason(actor, product, role);
 	const canEdit = lockedReason === null;

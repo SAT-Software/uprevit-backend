@@ -30,7 +30,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		const now = Date.now();
 		const result = await Promise.all(jobs.map(async (job) => {
 			const summary = toExportJobSummary(job);
-			if (job.status !== 'completed' || !job.s3Key || job.expiresAt.getTime() <= now) return summary;
+			if (context.paused || job.status !== 'completed' || !job.s3Key || job.expiresAt.getTime() <= now) return summary;
 			const secondsUntilExpiry = Math.floor((job.expiresAt.getTime() - now) / 1000);
 			const downloadUrl = await createExportPresignedGetUrl(job.s3Key, job.fileName, secondsUntilExpiry);
 			return { ...summary, downloadUrl };

@@ -86,7 +86,7 @@ export type StorageSnapshotRunResult = {
 /**
  * Records one stored-bytes snapshot per workspace billing account for the current UTC day.
  * Every reading feeds the workspace storage limit; readings for billable subscriptions also go to Chargebee,
- * whose storage meter averages them over the billing period to give GB stored per month.
+ * as GB divided by the days in the billing period, so the summed meter gives GB stored per month even when a term is cut short.
  * @param {Date} now Current time
  * @return {Promise<StorageSnapshotRunResult>} Run counts
  */

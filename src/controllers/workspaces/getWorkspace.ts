@@ -31,7 +31,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 
 		const workspace: Workspace | null = await db.collection<Workspace>('workspaces').findOne({
 			_id: context.workspaceId,
-		}, { projection: { offboarding: 0, deletionJobId: 0, contractUpdatedAt: 0 } });
+		}, { projection: { offboarding: 0, deletionJobId: 0, contractUpdatedAt: 0, workspacePause: 0 } });
 
 		if (!workspace) {
 			return ResponseWrapper.notFound('Workspace not found');

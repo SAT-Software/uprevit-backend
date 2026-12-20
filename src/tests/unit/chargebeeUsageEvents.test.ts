@@ -148,6 +148,8 @@ describe('chargebee usage events', () => {
 				quantity: 1024 * 1024,
 				idempotencyKey,
 				occurredAt: recentOccurredAt(),
+				billingPeriodStart: new Date('2026-06-01T00:00:00.000Z'),
+				billingPeriodEnd: new Date('2026-07-01T00:00:00.000Z'),
 				chargebeeSync: {
 					status: 'failed',
 					deduplicationId: idempotencyKey.slice(0, 36),
@@ -165,7 +167,7 @@ describe('chargebee usage events', () => {
 		expect(requestBody.deduplication_id).toBe(buildChargebeeDeduplicationId(idempotencyKey));
 	});
 
-	it('posts stored usage to Chargebee as storage_gb in GB', async () => {
+	it('posts stored usage to Chargebee as GB-month for one day of the billing period', async () => {
 		const fetchMock = jest.fn(async (..._args: unknown[]) => ({ ok: true, text: async () => '' }));
 		global.fetch = fetchMock as any;
 
@@ -183,6 +185,8 @@ describe('chargebee usage events', () => {
 				quantity: storedBytes,
 				idempotencyKey: 'storage:abc123',
 				occurredAt,
+				billingPeriodStart: new Date('2026-06-01T00:00:00.000Z'),
+				billingPeriodEnd: new Date('2026-07-01T00:00:00.000Z'),
 			},
 			account: {
 				_id: accountId,
@@ -192,10 +196,10 @@ describe('chargebee usage events', () => {
 		});
 
 		const requestBody = JSON.parse((fetchMock.mock.calls[0] as any)[1].body as string);
-		expect(requestBody.properties).toEqual({ storage_gb: 3 });
+		expect(requestBody.properties).toEqual({ storage_gb_month: 0.1 });
 	});
 
-	it('posts a zero stored usage reading so deleted files reduce the average', async () => {
+	it('posts a zero stored usage reading so deleted files stop adding to the month', async () => {
 		const fetchMock = jest.fn(async (..._args: unknown[]) => ({ ok: true, text: async () => '' }));
 		global.fetch = fetchMock as any;
 
@@ -207,6 +211,8 @@ describe('chargebee usage events', () => {
 				quantity: 0,
 				idempotencyKey: 'storage:empty-day',
 				occurredAt: recentOccurredAt(),
+				billingPeriodStart: new Date('2026-06-01T00:00:00.000Z'),
+				billingPeriodEnd: new Date('2026-07-01T00:00:00.000Z'),
 			},
 			account: {
 				_id: new ObjectId(),
@@ -216,7 +222,7 @@ describe('chargebee usage events', () => {
 		});
 
 		const requestBody = JSON.parse((fetchMock.mock.calls[0] as any)[1].body as string);
-		expect(requestBody.properties).toEqual({ storage_gb: 0 });
+		expect(requestBody.properties).toEqual({ storage_gb_month: 0 });
 	});
 
 	it('does not sync upload_bytes events to Chargebee', async () => {
@@ -381,7 +387,7 @@ describe('chargebee usage events', () => {
 		})).rejects.toThrow('Chargebee is not configured');
 	});
 
-	it('ingestStorageUsageEvent sends storage_gb property', async () => {
+	it('ingestStorageUsageEvent sends stored GB divided by the billing period days', async () => {
 		const fetchMock = jest.fn(async (..._args: unknown[]) => ({ ok: true, text: async () => '' }));
 		global.fetch = fetchMock as any;
 
@@ -389,10 +395,11 @@ describe('chargebee usage events', () => {
 			subscriptionId: 'sub_123',
 			deduplicationId: 'storage:abc123',
 			usageTimestamp: new Date('2026-06-01T00:00:00.000Z'),
-			storedBytes: 5 * 1024 * 1024 * 1024,
+			storedBytes: 150 * 1024 * 1024 * 1024,
+			billingDays: 30,
 		});
 
 		const requestBody = JSON.parse((fetchMock.mock.calls[0] as any)[1].body as string);
-		expect(requestBody.properties).toEqual({ storage_gb: 5 });
+		expect(requestBody.properties).toEqual({ storage_gb_month: 5 });
 	});
 });

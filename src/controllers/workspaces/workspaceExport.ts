@@ -37,7 +37,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 
 		return ResponseWrapper.success({
 			message: 'Workspace export retrieved successfully',
-			result: await getLatestWorkspaceExport(context.workspaceId),
+			result: await getLatestWorkspaceExport(context.workspaceId, { withDownloads: !context.paused }),
 		});
 	} catch (error) {
 		if (error instanceof WorkspaceExportConflict) return ResponseWrapper.conflict(error.message);

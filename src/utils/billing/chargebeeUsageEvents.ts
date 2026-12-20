@@ -68,16 +68,18 @@ export const ingestStorageUsageEvent = async ({
 	deduplicationId,
 	usageTimestamp,
 	storedBytes,
+	billingDays,
 }: {
 	subscriptionId: string;
 	deduplicationId: string;
 	usageTimestamp: Date;
 	storedBytes: number;
+	billingDays: number;
 }): Promise<void> => {
 	await ingestUsageEvent({
 		subscriptionId,
 		deduplicationId,
 		usageTimestamp,
-		properties: { storage_gb: bytesToGb(storedBytes) },
+		properties: { storage_gb_month: bytesToGb(storedBytes) / billingDays },
 	});
 };
