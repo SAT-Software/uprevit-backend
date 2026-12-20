@@ -382,7 +382,7 @@ export const resumeWorkspacePause = async (
 			`resume:${operationId}`,
 		);
 	} catch (error) {
-		if (!termMoved && error instanceof ChargebeeRequestError && error.status < 500) {
+		if (error instanceof ChargebeeRequestError && error.status < 500) {
 			await (await workspaces()).updateOne(
 				{ _id: workspaceId, 'workspacePause.operationId': operationId },
 				{
@@ -391,6 +391,7 @@ export const resumeWorkspacePause = async (
 						'workspacePause.resumeItems': '',
 						'workspacePause.resumeCouponIds': '',
 						'workspacePause.resumeTermEndsAt': '',
+						'workspacePause.resumeTermMoved': '',
 					},
 				},
 			);
