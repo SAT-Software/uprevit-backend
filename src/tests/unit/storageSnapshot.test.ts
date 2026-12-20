@@ -222,7 +222,7 @@ describe('storage snapshots', () => {
 		syncSpy.mockRestore();
 	});
 
-	it('records a zero stored-bytes reading and sends storage_gb 0 to Chargebee', async () => {
+	it('records a zero stored-bytes reading and sends 0 GB-month to Chargebee', async () => {
 		const fetchMock = jest.fn(async (..._args: unknown[]) => ({ ok: true, text: async () => '' }));
 		global.fetch = fetchMock as any;
 		const workspaceId = new ObjectId();
@@ -268,11 +268,11 @@ describe('storage snapshots', () => {
 			deduplication_id: usageSync.buildChargebeeDeduplicationId(`storage:${workspaceId.toString()}:${runDayKey}`),
 			subscription_id: 'sub_123',
 			usage_timestamp: runAt.getTime(),
-			properties: { storage_gb: 0 },
+			properties: { storage_gb_month: 0 },
 		});
 	});
 
-	it('averages daily readings into the monthly stored GB and stays idempotent per day', async () => {
+	it('sums daily readings weighted by the billing period into GB-months and stays idempotent per day', async () => {
 		const fetchMock = jest.fn(async (..._args: unknown[]) => ({ ok: true, text: async () => '' }));
 		global.fetch = fetchMock as any;
 		const workspaceId = new ObjectId();
@@ -314,14 +314,16 @@ describe('storage snapshots', () => {
 
 		const sentReadings = fetchMock.mock.calls.map((call) => {
 			const body = JSON.parse((call as any)[1].body as string);
-			return { day: new Date(body.usage_timestamp).getUTCDate(), storageGb: body.properties.storage_gb, dedupId: body.deduplication_id };
+			return { day: new Date(body.usage_timestamp).getUTCDate(), gbMonth: body.properties.storage_gb_month, dedupId: body.deduplication_id };
 		});
 		expect(sentReadings).toHaveLength(30);
 		expect(new Set(sentReadings.map((reading) => reading.dedupId)).size).toBe(30);
-		expect(sentReadings[14].storageGb).toBe(180);
-		const averageStoredGb = sentReadings.reduce((sum, reading) => sum + reading.storageGb, 0) / sentReadings.length;
-		expect(averageStoredGb).toBe(120);
-		expect(Number((averageStoredGb * 0.1).toFixed(2))).toBe(12);
+		expect(sentReadings[14].gbMonth).toBe(6);
+		const monthGb = sentReadings.reduce((sum, reading) => sum + reading.gbMonth, 0);
+		expect(Number(monthGb.toFixed(6))).toBe(120);
+		expect(Number((monthGb * 0.1).toFixed(2))).toBe(12);
+		const firstHalfGb = sentReadings.slice(0, 15).reduce((sum, reading) => sum + reading.gbMonth, 0);
+		expect(Number(firstHalfGb.toFixed(6))).toBe(70);
 
 		await recordStorageSnapshot({
 			workspaceId,

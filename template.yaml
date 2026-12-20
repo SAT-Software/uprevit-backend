@@ -2700,6 +2700,32 @@ Resources:
     Metadata:
       BuildMethod: makefile
 
+  BillingPauseFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/billing/pause.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
+      Events:
+        BillingGetPause:
+          Type: Api
+          Properties:
+            Path: /billing/pause
+            Method: get
+        BillingUpdatePause:
+          Type: Api
+          Properties:
+            Path: /billing/pause
+            Method: post
+    Metadata:
+      BuildMethod: makefile
+
   BillingGetChargebeeFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -2851,7 +2877,7 @@ Resources:
         BillingStorageSnapshotSchedule:
           Type: Schedule
           Properties:
-            Schedule: cron(15 0 * * ? *)
+            Schedule: cron(45 23 * * ? *)
             Enabled: true
     Metadata:
       BuildMethod: makefile
@@ -3072,6 +3098,27 @@ Resources:
           Type: Api
           Properties:
             Path: /platform-admin/workspaces/{workspaceId}/freezes
+            Method: post
+    Metadata:
+      BuildMethod: makefile
+
+  PlatformAdminPauseFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/platformAdmin/pause.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
+      Events:
+        PlatformAdminPause:
+          Type: Api
+          Properties:
+            Path: /platform-admin/workspaces/{workspaceId}/pause
             Method: post
     Metadata:
       BuildMethod: makefile

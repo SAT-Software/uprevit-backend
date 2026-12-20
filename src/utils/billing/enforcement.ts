@@ -66,8 +66,18 @@ export type MetricLimitCheck = {
 export const isContractEnded = (workspace: Workspace): boolean =>
 	Boolean(workspace.endedAt && workspace.endedAt.getTime() <= Date.now());
 
+export const isWorkspacePaused = (workspace: Workspace, now = Date.now()): boolean => {
+	const pause = workspace.workspacePause;
+	return Boolean(pause && (pause.status !== 'scheduled' || pause.startsAt.getTime() <= now));
+};
+
 export const isWorkspaceAccessFrozen = (workspace: Workspace): boolean =>
-	isContractEnded(workspace) || Boolean(workspace.workspaceAccessFreeze?.enabled);
+	isContractEnded(workspace) || Boolean(workspace.workspaceAccessFreeze?.enabled) || isWorkspacePaused(workspace);
+
+const accessBlockedReason = (workspace: Workspace): string =>
+	!isContractEnded(workspace) && !workspace.workspaceAccessFreeze?.enabled && isWorkspacePaused(workspace)
+		? 'Workspace is paused'
+		: 'Workspace access is frozen';
 
 export const isWorkspaceUsageFrozen = (workspace: Workspace): boolean =>
 	Boolean(workspace.workspaceUsageFreeze?.enabled);
@@ -80,13 +90,15 @@ export const getWorkspaceById = async (workspaceId: ObjectId): Promise<Workspace
 export const assertWorkspaceAccessAllowed = async (
 	workspaceId: ObjectId,
 	allowAccessFrozen = false,
-): Promise<{ allowed: true } | { allowed: false; reason: string }> => {
+	readOnly = false,
+): Promise<{ allowed: true; paused?: boolean } | { allowed: false; reason: string }> => {
 	const workspace = await getWorkspaceById(workspaceId);
 	if (!workspace) return { allowed: false, reason: 'Workspace not found' };
-	if (isContractEnded(workspace) || (!allowAccessFrozen && isWorkspaceAccessFrozen(workspace))) {
-		return { allowed: false, reason: 'Workspace access is frozen' };
+	const readOnlyWhilePaused = readOnly && !workspace.workspaceAccessFreeze?.enabled && isWorkspacePaused(workspace);
+	if (isContractEnded(workspace) || (!allowAccessFrozen && !readOnlyWhilePaused && isWorkspaceAccessFrozen(workspace))) {
+		return { allowed: false, reason: accessBlockedReason(workspace) };
 	}
-	return { allowed: true };
+	return readOnlyWhilePaused ? { allowed: true, paused: true } : { allowed: true };
 };
 
 export const assertUsageActionAllowed = async (
@@ -98,7 +110,7 @@ export const assertUsageActionAllowed = async (
 	const workspace = await getWorkspaceById(workspaceId);
 	if (!workspace) return { allowed: false, reason: 'Workspace not found' };
 	if (isWorkspaceAccessFrozen(workspace)) {
-		return { allowed: false, reason: 'Workspace access is frozen' };
+		return { allowed: false, reason: accessBlockedReason(workspace) };
 	}
 	if (isWorkspaceUsageFrozen(workspace)) {
 		return { allowed: false, reason: 'Workspace usage is frozen' };
@@ -243,7 +255,7 @@ export const assertSeatActivationAllowed = async (
 	const workspace = await getWorkspaceById(workspaceId);
 	if (!workspace) return { allowed: false, reason: 'Workspace not found' };
 	if (isWorkspaceAccessFrozen(workspace)) {
-		return { allowed: false, reason: 'Workspace access is frozen' };
+		return { allowed: false, reason: accessBlockedReason(workspace) };
 	}
 	if (isWorkspaceUsageFrozen(workspace)) {
 		return { allowed: false, reason: 'Workspace usage is frozen' };

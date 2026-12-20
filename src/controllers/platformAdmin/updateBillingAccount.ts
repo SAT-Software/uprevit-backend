@@ -174,6 +174,13 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		}
 
 		if (typeof input.ssoEnabled === 'boolean' && input.ssoEnabled !== existing.sso.enabled) {
+			const workspace = await db.collection<Workspace>('workspaces').findOne(
+				{ _id: existing.workspaceId },
+				{ projection: { workspacePause: 1 } },
+			);
+			if (workspace?.workspacePause) {
+				return ResponseWrapper.conflict('SSO cannot change while a pause is scheduled or active');
+			}
 			if (input.ssoEnabled && !limits.ssoAllowed) {
 				return ResponseWrapper.badRequest('SSO is not allowed by this workspace usage limit');
 			}

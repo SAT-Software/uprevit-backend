@@ -59,6 +59,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		const db = await getDb();
 		const workspace = await db.collection<Workspace>('workspaces').findOne({ _id: workspaceObjectId });
 		if (!workspace) return ResponseWrapper.notFound('Workspace not found');
+		if (workspace.workspacePause) return ResponseWrapper.conflict('Resume or cancel the workspace pause before relinking');
 
 		const account = await getBillingAccountByWorkspaceId(workspaceObjectId);
 		if (!account) return ResponseWrapper.notFound('Billing account not found');

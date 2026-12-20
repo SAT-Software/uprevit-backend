@@ -9,6 +9,7 @@ import {
 	type UsageEventChargebeeSyncStatus,
 } from '../../models/billing';
 import { getDb } from '../db';
+import { endOfBillingPeriod } from './billingPeriod';
 import { logError } from '../logger';
 import { emitMonitoringMetric } from '../metrics';
 import {
@@ -18,6 +19,7 @@ import {
 } from './chargebeeUsageEvents';
 
 export const CHARGEBEE_USAGE_WINDOW_MS = 12 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_AUTOMATIC_ATTEMPTS = 72;
 const SCHEDULED_RETRY_STATUSES: UsageEventChargebeeSyncStatus[] = ['pending', 'failed'];
 const RETRYABLE_STATUSES: UsageEventChargebeeSyncStatus[] = [
@@ -89,6 +91,9 @@ const sendToChargebee = async ({
 		deduplicationId,
 		usageTimestamp,
 		storedBytes: quantity,
+		billingDays: Math.round(
+			(endOfBillingPeriod(event.billingPeriodStart, 'monthly').getTime() + 1 - event.billingPeriodStart.getTime()) / DAY_MS,
+		),
 	});
 };
 

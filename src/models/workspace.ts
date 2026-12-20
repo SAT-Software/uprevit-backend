@@ -7,6 +7,28 @@ export type WorkspaceFreeze = {
 	updatedByPlatformAdminId?: ObjectId;
 };
 
+export type WorkspacePauseItem = { itemPriceId: string; quantity?: number };
+
+export type WorkspacePause = {
+	status: 'scheduled' | 'paused' | 'resuming';
+	requestedAt: Date;
+	requestedBy: { kind: 'workspace_admin' | 'platform_admin'; id: ObjectId };
+	subscriptionId: string;
+	startsAt: Date;
+	confirmedAt?: Date;
+	startedAt?: Date;
+	ssoSyncStartedAt?: Date;
+	ssoSyncedAt?: Date;
+	target: WorkspacePauseItem[];
+	coupons: Array<{ id: string; applyTill?: Date }>;
+	resumeItems?: WorkspacePauseItem[];
+	resumeCouponIds?: string[];
+	resumeTermEndsAt?: Date;
+	resumeTermMoved?: boolean;
+	operationId?: string;
+	updatedAt: Date;
+};
+
 export type Workspace = {
 	_id?: ObjectId;
 	workspaceName: string;
@@ -24,6 +46,7 @@ export type Workspace = {
 	userIds?: ObjectId[];
 	workspaceUsageFreeze?: WorkspaceFreeze;
 	workspaceAccessFreeze?: WorkspaceFreeze;
+	workspacePause?: WorkspacePause;
 	endedAt?: Date;
 	offboarding?: {
 		hold?: boolean;

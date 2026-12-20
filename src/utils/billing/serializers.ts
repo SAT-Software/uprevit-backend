@@ -5,6 +5,7 @@ import { bytesToGb, resolveUsagePeriod } from './billingPeriod';
 import { limitsToUsageLimits, normalizeLimits } from './billingAccounts';
 import { resolveEffectiveLimits } from './effectiveLimits';
 import { buildLimitStatus } from './limitStatus';
+import { isWorkspacePaused } from './enforcement';
 import { aggregateUsageForPeriod, getCurrentStorageUsage } from './usageRecording';
 
 export const serializeBillingAccount = (account: BillingAccount & { _id: ObjectId }) => {
@@ -69,6 +70,17 @@ export const serializeWorkspaceBillingPreview = (account: BillingAccount | null)
 	};
 };
 
+export const serializeWorkspacePause = (workspace: Workspace) => {
+	const pause = workspace.workspacePause;
+	if (!pause) return null;
+	return {
+		status: isWorkspacePaused(workspace) ? (pause.status === 'resuming' ? 'resuming' : 'paused') : 'scheduled',
+		requestedAt: pause.requestedAt.toISOString(),
+		requestedBy: pause.requestedBy.kind,
+		startsAt: pause.startsAt.toISOString(),
+	};
+};
+
 export const serializeWorkspaceFreezes = (workspace: Workspace) => ({
 	usageFreeze: workspace.workspaceUsageFreeze
 		? {
@@ -83,6 +95,7 @@ export const serializeWorkspaceFreezes = (workspace: Workspace) => ({
 		}
 		: { enabled: false, updatedAt: null },
 	endedAt: workspace.endedAt ? workspace.endedAt.toISOString() : null,
+	pause: serializeWorkspacePause(workspace),
 });
 
 export const buildBillingSummary = async ({

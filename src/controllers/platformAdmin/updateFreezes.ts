@@ -10,6 +10,8 @@ import { logError } from '../../utils/logger';
 import { requirePlatformOperator } from '../../utils/platformAdminContext';
 import { recordPlatformAuditEvent } from '../../utils/platformAuditLog';
 import { serializeWorkspaceFreezes } from '../../utils/billing/serializers';
+import { isWorkspacePaused } from '../../utils/billing/enforcement';
+import { cancelWorkspacePause, PauseConflictError } from '../../utils/billing/pause';
 import { withTelemetry } from '../../utils/telemetry';
 
 type FreezeInput = {
@@ -101,6 +103,11 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			return ResponseWrapper.conflict('Use the Chargebee date instead of clearing a linked contract.');
 		}
 
+		if (workspace.workspacePause && !isWorkspacePaused(workspace)
+			&& (input.usageFreezeEnabled || input.accessFreezeEnabled || endedAt)) {
+			await cancelWorkspacePause(workspaceObjectId);
+		}
+
 		const now = new Date();
 		const { operator } = operatorResult.context;
 		const updates: Record<string, unknown> = {};
@@ -141,7 +148,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 				const accounts = tx.collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION);
 				const current = await accounts.findOne(lock, { session });
 				if (!current) throw new WorkspaceUpdateConflict();
-				const mirror = subscription ? buildChargebeeMirrorUpdate(current, subscription) : {};
+				const mirror = subscription ? buildChargebeeMirrorUpdate(current, subscription, { paused: Boolean(workspace.workspacePause) }) : {};
 				await accounts.updateOne(lock, { $set: { ...mirror, updatedAt: now } }, { session });
 			}
 			const result = await tx.collection<Workspace>('workspaces').findOneAndUpdate(
@@ -175,6 +182,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			data: serializeWorkspaceFreezes(updated),
 		});
 	} catch (error) {
+		if (error instanceof PauseConflictError) return ResponseWrapper.conflict(error.message);
 		if (error instanceof WorkspaceUpdateConflict) {
 			return ResponseWrapper.conflict('Workspace changed or deletion started. Refresh and try again.');
 		}
