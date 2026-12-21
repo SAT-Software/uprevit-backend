@@ -91,23 +91,26 @@ const sendToChargebee = async ({
 		deduplicationId,
 		usageTimestamp,
 		storedBytes: quantity,
-		billingDays: Math.round(
-			(endOfBillingPeriod(event.billingPeriodStart, 'monthly').getTime() + 1 - event.billingPeriodStart.getTime()) / DAY_MS,
-		),
+		billingDays: Math.round((Math.max(
+			endOfBillingPeriod(event.billingPeriodStart, 'monthly').getTime(),
+			event.billingPeriodEnd.getTime(),
+		) + 1 - event.billingPeriodStart.getTime()) / DAY_MS),
 	});
 };
 
 const updateChargebeeSync = async ({
 	eventId,
 	chargebeeSync,
+	metric,
 }: {
 	eventId: ObjectId;
 	chargebeeSync: NonNullable<UsageEvent['chargebeeSync']>;
+	metric: BillingUsageMetric;
 }): Promise<void> => {
 	const db = await getDb();
 	const now = new Date();
 	await db.collection<UsageEvent>(USAGE_EVENTS_COLLECTION).updateOne(
-		{ _id: eventId },
+		{ _id: eventId, ...(metric === 'stored_bytes' && { 'chargebeeSync.status': { $ne: 'synced' } }) },
 		{
 			$set: {
 				chargebeeSync,
@@ -119,6 +122,7 @@ const updateChargebeeSync = async ({
 
 const recordFailedSyncAttempt = async ({
 	eventId,
+	metric,
 	deduplicationId,
 	previousAttempts,
 	usageTimestamp,
@@ -126,6 +130,7 @@ const recordFailedSyncAttempt = async ({
 	lastError,
 }: {
 	eventId: ObjectId;
+	metric: BillingUsageMetric;
 	deduplicationId: string;
 	previousAttempts: number;
 	usageTimestamp: Date;
@@ -136,6 +141,7 @@ const recordFailedSyncAttempt = async ({
 	const exhausted = attempts >= MAX_AUTOMATIC_ATTEMPTS;
 	await updateChargebeeSync({
 		eventId,
+		metric,
 		chargebeeSync: {
 			status: exhausted ? 'manual_correction_required' : 'failed',
 			deduplicationId,
@@ -164,16 +170,21 @@ export const trySyncUsageEventToChargebee = async ({
 	const subscriptionId = account.chargebee?.subscriptionId?.trim();
 	const previousAttempts = event.chargebeeSync?.attempts ?? 0;
 	const now = new Date();
-	if (event.metric === 'stored_bytes' && !isWithinChargebeeWindow(event.occurredAt, now)) {
+	const subscriptionChanged = event.source === 'storage_snapshot'
+		&& (!event.storageSubscriptionId || event.storageSubscriptionId !== subscriptionId);
+	if (event.metric === 'stored_bytes' && (subscriptionChanged || !isWithinChargebeeWindow(event.occurredAt, now))) {
 		await updateChargebeeSync({
 			eventId: event._id,
+			metric: event.metric,
 			chargebeeSync: {
 				status: 'manual_correction_required',
 				deduplicationId,
 				attempts: previousAttempts,
 				usageTimestamp: event.occurredAt,
 				lastAttemptAt: now,
-				lastError: 'Storage reading is outside the 12-hour ingest window. Reconcile the original billing period in Chargebee.',
+				lastError: subscriptionChanged
+					? 'Storage subscription changed or is unknown. Reconcile the original subscription in Chargebee.'
+					: 'Storage reading is outside the 12-hour ingest window. Reconcile the original billing period in Chargebee.',
 			},
 		});
 		emitMonitoringMetric('UsageEventManualCorrectionRequired');
@@ -184,6 +195,7 @@ export const trySyncUsageEventToChargebee = async ({
 	if (!subscriptionId) {
 		await updateChargebeeSync({
 			eventId: event._id,
+			metric: event.metric,
 			chargebeeSync: {
 				status: 'pending_link',
 				deduplicationId,
@@ -197,6 +209,7 @@ export const trySyncUsageEventToChargebee = async ({
 	if (!isChargebeeConfigured()) {
 		await recordFailedSyncAttempt({
 			eventId: event._id,
+			metric: event.metric,
 			deduplicationId,
 			previousAttempts,
 			usageTimestamp,
@@ -211,6 +224,7 @@ export const trySyncUsageEventToChargebee = async ({
 
 		await updateChargebeeSync({
 			eventId: event._id,
+			metric: event.metric,
 			chargebeeSync: {
 				status: 'synced',
 				deduplicationId,
@@ -229,6 +243,7 @@ export const trySyncUsageEventToChargebee = async ({
 
 		await recordFailedSyncAttempt({
 			eventId: event._id,
+			metric: event.metric,
 			deduplicationId,
 			previousAttempts,
 			usageTimestamp,
@@ -317,7 +332,7 @@ export const retryPendingUsageEventsForWorkspace = async (
 		metric: { $in: CHARGEBEE_USAGE_METRICS },
 		$or: [
 			{ 'chargebeeSync.status': { $in: BULK_RETRY_STATUSES } },
-			{ chargebeeSync: { $exists: false }, occurredAt: { $gte: cutoff } },
+			{ metric: 'completed_export', chargebeeSync: { $exists: false }, occurredAt: { $gte: cutoff } },
 		],
 	}).toArray();
 
@@ -340,7 +355,7 @@ export const processScheduledUsageEventRetries = async (): Promise<{ retried: nu
 	const events = await db.collection<UsageEvent>(USAGE_EVENTS_COLLECTION).find({
 		metric: { $in: CHARGEBEE_USAGE_METRICS },
 		'chargebeeSync.status': { $in: SCHEDULED_RETRY_STATUSES },
-	}).sort({ occurredAt: 1 }).limit(100).toArray();
+	}).sort({ 'chargebeeSync.lastAttemptAt': 1, occurredAt: 1 }).limit(100).toArray();
 
 	let retried = 0;
 	for (const event of events) {

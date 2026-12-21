@@ -46,9 +46,9 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		return ResponseWrapper.success({ data });
 	} catch (error) {
 		if (error instanceof PauseConflictError) return ResponseWrapper.conflict(error.message);
-		if (error instanceof ChargebeeRequestError && error.status < 500) {
+		if (error instanceof ChargebeeRequestError && [400, 404, 409, 422].includes(error.status)) {
 			logError('Platform admin pause rejected by Chargebee', error);
-			return ResponseWrapper.conflict(`Chargebee rejected the change: ${error.message}`);
+			return ResponseWrapper.conflict('Chargebee could not apply this change. Check the subscription before trying again.');
 		}
 		logError('Platform admin pause failed', error);
 		return ResponseWrapper.internalServerError('Failed to update workspace pause');

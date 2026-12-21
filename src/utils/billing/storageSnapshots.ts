@@ -13,10 +13,10 @@ import { UPLOAD_GRANTS_COLLECTION, type UploadGrant } from './uploadGrants';
 import { recordUsageEvent } from './usageRecording';
 import { buildChargebeeDeduplicationId, trySyncUsageEventToChargebee } from './usageEventChargebeeSync';
 
-const NON_BILLABLE_SUBSCRIPTION_STATUSES = ['cancelled', 'transferred'];
+const NON_BILLABLE_SUBSCRIPTION_STATUSES = ['cancelled', 'transferred', 'future'];
 
 const hasBillableSubscription = (account: BillingAccount): boolean =>
-	Boolean(account.chargebee?.subscriptionId?.trim())
+	account.status !== 'cancelled' && Boolean(account.chargebee?.subscriptionId?.trim())
 	&& !NON_BILLABLE_SUBSCRIPTION_STATUSES.includes(account.chargebee?.subscriptionStatus ?? '');
 
 export const storageSnapshotDayKey = (now: Date): string => now.toISOString().slice(0, 10);
@@ -48,6 +48,7 @@ export const recordStorageSnapshot = async ({
 		metric: 'stored_bytes',
 		quantity: storedBytes,
 		coveredUploads,
+		storageSubscriptionId: billable ? account.chargebee?.subscriptionId?.trim() : undefined,
 		unit: 'bytes',
 		source: 'storage_snapshot',
 		sourceId: dayKey,

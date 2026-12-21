@@ -25,7 +25,7 @@ import { getExportWorkspaceName } from './exportFormatting';
 import { buildExportExpiryDate, createQueuedExportJob, markExportJobCompleted, markExportJobFailed } from './exportJobs';
 import { generateProductPDFExport, generateTablePDFExport, type ExportTable } from './exportPDF';
 import { enqueueExportJobMessage } from './exportQueue';
-import { logInfo, logWarn } from './logger';
+import { logError, logInfo, logWarn } from './logger';
 import { generateReportsExcelExport } from './reports/exportReportsExcel';
 import {
 	createExportPresignedGetUrl,
@@ -173,7 +173,7 @@ const exportProductBatch = async (job: ExportJobDocument, afterId: string): Prom
 };
 
 const exportAuditLog = async (job: ExportJobDocument): Promise<StepResult> => {
-	const path = `audit-log/Audit_Log_${new Date().toISOString().slice(0, 10)}.csv`;
+	const path = `audit-log/Audit_Log_${job.createdAt.toISOString().slice(0, 10)}.csv`;
 	const key = `${jobPrefix(job)}/parts/${path}`;
 	await streamExportObjectToKey({ key, body: Readable.from(streamAuditLogCsv(job.workspaceId)), contentType: 'text/csv; charset=utf-8' });
 	const part = { key, path };
@@ -234,11 +234,17 @@ const notifyReady = async (job: ExportJobDocument, expiresAt: Date) => {
 	});
 };
 
-const markDelivered = async (workspaceId: ObjectId) => {
+const markDelivered = async (job: ExportJobDocument) => {
 	const db = await getDb();
 	await db.collection<Workspace>('workspaces').updateOne(
-		{ _id: workspaceId, deletionJobId: { $exists: false } },
-		{ $set: { 'offboarding.exportStatus': 'delivered', 'offboarding.revision': new ObjectId() } },
+		{
+			_id: job.workspaceId, deletionJobId: { $exists: false }, endedAt: { $lte: new Date() },
+			'offboarding.exportStatus': 'requested', 'offboarding.exportJobId': job._id,
+		},
+		{
+			$set: { 'offboarding.exportStatus': 'delivered', 'offboarding.revision': new ObjectId() },
+			$unset: { 'offboarding.exportJobId': '' },
+		},
 	);
 };
 
@@ -287,9 +293,10 @@ const buildArchive = async (job: ExportJobDocument, index: number): Promise<Step
 	archive.on('error', (error) => body.destroy(error));
 	const uploaded = streamExportObjectToKey({ key: s3Key, body, contentType: 'application/zip' });
 	uploaded.catch(() => archive.abort());
-	const add = async (body: Readable | Buffer, name: string, store = false) => {
+	const add = async (source: Readable | Buffer, name: string, store = false) => {
 		const added = once(archive, 'entry');
-		archive.append(body, { name, store });
+		if (!Buffer.isBuffer(source)) source.once('error', (error) => body.destroy(error));
+		archive.append(source, { name, store });
 		await Promise.race([added, uploaded]);
 	};
 
@@ -328,7 +335,6 @@ export const cleanWorkspaceExport = async (job: ExportJobDocument) => {
 const deliverArchive = async (job: ExportJobDocument) => {
 	if (!job.s3Key || !job.fileName) throw new Error('Missing workspace archive');
 	if (job.status !== 'completed') {
-		await markDelivered(job.workspaceId);
 		const completedAt = new Date();
 		const completed = await markExportJobCompleted({
 			jobId: job._id, workspaceId: job.workspaceId, s3Key: job.s3Key, fileName: job.fileName,
@@ -337,6 +343,7 @@ const deliverArchive = async (job: ExportJobDocument) => {
 		if (!completed) return;
 		job = completed;
 	}
+	if (job.workspaceExport?.requestedBy === 'platform_admin') await markDelivered(job);
 	await cleanWorkspaceExport(job);
 	await notifyReady(job, job.expiresAt);
 	await (await jobs()).updateOne({ _id: job._id }, { $unset: { 'workspaceExport.notificationPending': '', 'workspaceExport.leaseUntil': '' } });
@@ -429,7 +436,10 @@ const queueNextStep = async (job: ExportJobDocument, previous: string) => {
 		queuedAt: new Date().toISOString(),
 		cursor: job.workspaceExport!.cursor,
 	});
-	await (await jobs()).updateOne({ _id: job._id, 'workspaceExport.pendingFrom': previous }, { $unset: { 'workspaceExport.pendingFrom': '' } });
+	await (await jobs()).updateOne(
+		{ _id: job._id, 'workspaceExport.pendingFrom': previous },
+		{ $unset: { 'workspaceExport.pendingFrom': '' } },
+	).catch((error) => logError('Could not clear queued export handoff', error, { jobId: job._id.toString() }));
 };
 
 /**
@@ -451,10 +461,11 @@ export const startWorkspaceExport = async ({
 	notifyEmail?: string;
 }): Promise<ExportJobDocument> => {
 	const collection = await jobs();
+	const staleBefore = new Date(Date.now() - STALE_WORKSPACE_EXPORT_MS);
 	const stale = await collection.find({
-		workspaceId, activeWorkspaceExport: true, updatedAt: { $lt: new Date(Date.now() - STALE_WORKSPACE_EXPORT_MS) },
+		workspaceId, activeWorkspaceExport: true, updatedAt: { $lt: staleBefore },
 	}, { projection: { _id: 1 } }).toArray();
-	for (const { _id } of stale) await markExportJobFailed({ jobId: _id!, errorMessage: 'Export stopped responding' });
+	for (const { _id } of stale) await markExportJobFailed({ jobId: _id!, staleBefore, errorMessage: 'Export stopped responding' });
 
 	const db = await getDb();
 	const productsTotal = await db.collection<Product>('products').countDocuments(latestProducts(workspaceId));
@@ -476,7 +487,17 @@ export const startWorkspaceExport = async ({
 		throw error;
 	}
 
+	const workspaces = db.collection<Workspace>('workspaces');
+	let previous: Workspace | null = null;
 	try {
+		if (requestedBy === 'platform_admin') {
+			previous = await workspaces.findOneAndUpdate(
+				{ _id: workspaceId, deletionJobId: { $exists: false }, endedAt: { $lte: new Date() } },
+				{ $set: { 'offboarding.exportStatus': 'requested', 'offboarding.exportJobId': job._id, 'offboarding.revision': new ObjectId() } },
+				{ returnDocument: 'before', projection: { offboarding: 1 } },
+			);
+			if (!previous) throw new WorkspaceExportConflict('Contract changed or deletion is in progress');
+		}
 		await enqueueExportJobMessage({
 			schemaVersion: 1,
 			jobId: job._id.toString(),
@@ -489,7 +510,13 @@ export const startWorkspaceExport = async ({
 			cursor: 'departments',
 		});
 	} catch (error) {
-		await collection.deleteOne({ _id: job._id });
+		const removed = await collection.deleteOne({ _id: job._id, status: 'queued' });
+		if (previous && removed.deletedCount) {
+			await workspaces.updateOne({ _id: workspaceId, 'offboarding.exportJobId': job._id }, {
+				$set: { 'offboarding.exportStatus': previous.offboarding?.exportStatus ?? 'none', 'offboarding.revision': new ObjectId() },
+				$unset: { 'offboarding.exportJobId': '' },
+			});
+		}
 		throw error;
 	}
 	return job;
@@ -520,16 +547,21 @@ export type WorkspaceExportSummary = {
  */
 export const getLatestWorkspaceExport = async (
 	workspaceId: ObjectId,
-	{ withDownloads = true } = {},
+	{ withDownloads, requestedBy = 'workspace_admin' }: {
+		withDownloads: boolean;
+		requestedBy?: WorkspaceExportState['requestedBy'];
+	},
 ): Promise<WorkspaceExportSummary | null> => {
 	const job = await (await jobs()).find({ workspaceId, target: 'workspace' }).sort({ createdAt: -1 }).limit(1).next() as ExportJobDocument | null;
 	const state = job?.workspaceExport;
 	if (!job || !state) return null;
-	const downloadable = withDownloads && job.status === 'completed' && job.s3Key && job.expiresAt.getTime() > Date.now();
+	if (state.requestedBy !== requestedBy && !job.activeWorkspaceExport) return null;
+	const remainingSeconds = Math.floor((job.expiresAt.getTime() - Date.now()) / 1000);
+	const downloadable = withDownloads && state.requestedBy === requestedBy && job.status === 'completed' && job.s3Key && remainingSeconds > 0;
 	const stale = job.activeWorkspaceExport && job.updatedAt.getTime() < Date.now() - STALE_WORKSPACE_EXPORT_MS;
 	const archives = state.archives ?? [{ s3Key: job.s3Key!, fileName: job.fileName! }];
 	const downloads = downloadable ? await Promise.all(archives.map(async ({ s3Key, fileName }) => ({
-		fileName, downloadUrl: await createExportPresignedGetUrl(s3Key, fileName, DOWNLOAD_URL_TTL_SECONDS),
+		fileName, downloadUrl: await createExportPresignedGetUrl(s3Key, fileName, Math.min(remainingSeconds, DOWNLOAD_URL_TTL_SECONDS)),
 	}))) : [];
 	return {
 		jobId: job._id.toString(),

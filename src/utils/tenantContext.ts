@@ -52,7 +52,7 @@ const READ_ONLY_POSTS = new Set(['/workflows/query', '/reports/query', '/notific
 
 const isReadOnlyRequest = (event: APIGatewayProxyEvent): boolean =>
 	event.httpMethod === 'GET'
-		? !event.resource?.endsWith('/download')
+		? Boolean(event.resource) && !event.resource.includes('{proxy+}') && !event.resource.endsWith('/download')
 		: event.httpMethod === 'POST' && READ_ONLY_POSTS.has(event.resource);
 
 export const requireTenantContext = async (

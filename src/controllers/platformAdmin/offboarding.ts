@@ -54,7 +54,9 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent) =
 					exportBy: end && new Date(end + 45 * DAY), deleteBy: end && new Date(end + 90 * DAY),
 					policy: policy ?? {}, locked: Boolean(workspace.deletionJobId),
 					contractEnded: Boolean(end && end <= Date.now()),
-					export: await getLatestWorkspaceExport(workspaceId),
+					export: end && end <= Date.now() ? await getLatestWorkspaceExport(workspaceId, {
+						requestedBy: 'platform_admin', withDownloads: !workspace.deletionJobId,
+					}) : null,
 					requests: requests.map((job) => {
 						const member = members.find((user) => user._id.equals(job.memberId));
 						const unchanged = member?.status === 'inactive' && memberDigest(member) === job.target;
@@ -83,24 +85,17 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent) =
 			requireSafe(!earlyRequest || (end && end <= Date.now()), 'Contract has not ended');
 			const updated = await workspaces.updateOne({
 				_id: workspaceId, deletionJobId: { $exists: false }, 'offboarding.revision': policy?.revision ?? { $exists: false },
-			}, { $set: { offboarding: { hold, exportStatus, earlyRequest, revision: new ObjectId() } } });
+			}, { $set: { offboarding: {
+				hold, exportStatus, earlyRequest, revision: new ObjectId(),
+				...(exportStatus === 'requested' && policy?.exportJobId && { exportJobId: policy.exportJobId }),
+			} } });
 			requireSafe(updated.modifiedCount, 'Settings changed or deletion is in progress');
 		} else if (input?.action === 'export') {
 			requireSafe(end && end <= Date.now(), 'Contract has not ended');
 			requireSafe(!workspace.deletionJobId, 'Deletion is in progress');
-			const marked = await workspaces.updateOne({ _id: workspaceId, deletionJobId: { $exists: false } }, {
-				$set: { 'offboarding.exportStatus': 'requested', 'offboarding.revision': new ObjectId() },
+			await startWorkspaceExport({
+				workspaceId, requestedBySub: operator.cognitoSub, requestedBy: 'platform_admin', notifyEmail: operator.email,
 			});
-			requireSafe(marked.matchedCount, 'Deletion is in progress');
-			try {
-				await startWorkspaceExport({
-					workspaceId, requestedBySub: operator.cognitoSub, requestedBy: 'platform_admin', notifyEmail: operator.email,
-				});
-			} catch (startError) {
-				if (startError instanceof WorkspaceExportConflict) throw startError;
-				await workspaces.updateOne({ _id: workspaceId }, { $set: { 'offboarding.exportStatus': policy?.exportStatus ?? 'none' } });
-				throw startError;
-			}
 		} else if (input?.action === 'preview') {
 			const job: OffboardingJob = {
 				_id: new ObjectId(), workspaceId, target: workspaceDigest(workspace), status: 'preparing',

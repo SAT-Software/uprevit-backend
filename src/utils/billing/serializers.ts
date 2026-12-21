@@ -75,6 +75,7 @@ export const serializeWorkspacePause = (workspace: Workspace) => {
 	if (!pause) return null;
 	return {
 		status: isWorkspacePaused(workspace) ? (pause.status === 'resuming' ? 'resuming' : 'paused') : 'scheduled',
+		...(pause.status === 'scheduled' && !pause.confirmedAt && { pendingConfirmation: true }),
 		requestedAt: pause.requestedAt.toISOString(),
 		requestedBy: pause.requestedBy.kind,
 		startsAt: pause.startsAt.toISOString(),

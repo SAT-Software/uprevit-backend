@@ -277,6 +277,13 @@ export const applyChargebeeSubscriptionMirror = async ({
 			if (current.chargebee.resourceVersion != null && subscription.resource_version == null) {
 				throw new Error('Missing Chargebee subscription version');
 			}
+		} else if (current.chargebee?.subscriptionId) {
+			const relink = await db.collection<Workspace>('workspaces').updateOne(
+				{ _id: current.workspaceId, workspacePause: { $exists: false }, deletionJobId: { $exists: false } },
+				{ $set: { contractUpdatedAt: new Date() } },
+				{ session },
+			);
+			if (!relink.matchedCount) throw new Error('Cannot relink a paused workspace or one being deleted');
 		}
 		await markWorkspacePauseStarted(db, session, current.workspaceId, subscription);
 		const update = buildChargebeeMirrorUpdate(current, subscription, {
@@ -292,7 +299,10 @@ export const applyChargebeeSubscriptionMirror = async ({
 
 export const hasWorkspacePause = async (db: Db, workspaceId: ObjectId, session?: ClientSession): Promise<boolean> =>
 	Boolean(await db.collection<Workspace>('workspaces').findOne(
-		{ _id: workspaceId, workspacePause: { $exists: true } },
+		{ _id: workspaceId, $or: [
+			{ 'workspacePause.status': { $in: ['paused', 'resuming'] } },
+			{ 'workspacePause.status': 'scheduled', 'workspacePause.startsAt': { $lte: new Date() } },
+		] },
 		{ projection: { _id: 1 }, session },
 	));
 

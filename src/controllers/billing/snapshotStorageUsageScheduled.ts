@@ -6,13 +6,13 @@ import { withTelemetry } from '../../utils/telemetry';
 
 /**
  * Scheduled job that reports each linked workspace's stored bytes to Chargebee once per day.
- * @param {ScheduledEvent} _event EventBridge scheduled event
+ * @param {ScheduledEvent} event EventBridge scheduled event
  * @return {Promise<void>}
  */
-export const lambdaHandler = withTelemetry(async (_event: ScheduledEvent): Promise<void> => {
+export const lambdaHandler = withTelemetry(async (event: ScheduledEvent): Promise<void> => {
 	try {
 		await ensureUsageEventIndexes();
-		const result = await reportStoredStorageUsage();
+		const result = await reportStoredStorageUsage(new Date(event.time));
 		console.log(JSON.stringify({ message: 'Storage snapshot job completed', ...result }));
 		if (result.failed > 0) {
 			throw new Error(`Storage snapshot failed for ${result.failed} workspaces`);

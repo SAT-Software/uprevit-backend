@@ -47,13 +47,17 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 				visibility: 'admin',
 				where: { module: 'workspace' },
 				auth: auth.payload,
-				changes: [{ path: 'pause', from: null, to: input.action }],
+				changes: [{
+					path: 'pause',
+					from: input.action === 'request' ? null : input.action === 'cancel' ? 'scheduled' : 'paused',
+					to: data.pause?.status ?? null,
+				}],
 			});
 		}
 		return ResponseWrapper.success({ data });
 	} catch (error) {
 		if (error instanceof PauseConflictError) return ResponseWrapper.conflict(error.message);
-		if (error instanceof ChargebeeRequestError && error.status < 500) {
+		if (error instanceof ChargebeeRequestError && [400, 404, 409, 422].includes(error.status)) {
 			logError('Workspace pause rejected by Chargebee', error);
 			return ResponseWrapper.conflict('Billing could not apply this change. Contact Uprevit support.');
 		}

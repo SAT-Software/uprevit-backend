@@ -76,6 +76,9 @@ export const ingestStorageUsageEvent = async ({
 	storedBytes: number;
 	billingDays: number;
 }): Promise<void> => {
+	if (!Number.isFinite(storedBytes) || storedBytes < 0 || !Number.isFinite(billingDays) || billingDays <= 0) {
+		throw new Error('Invalid storage reading or billing period');
+	}
 	await ingestUsageEvent({
 		subscriptionId,
 		deduplicationId,

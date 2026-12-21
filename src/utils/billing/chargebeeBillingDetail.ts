@@ -7,7 +7,8 @@ import {
 	type ChargebeeInvoice,
 	type ChargebeeSubscription,
 } from './chargebeeClient';
-import { buildChargebeeMirrorUpdate } from './chargebeeWebhooks';
+import { getDb } from '../db';
+import { buildChargebeeMirrorUpdate, hasWorkspacePause } from './chargebeeWebhooks';
 import { serializeInvoiceSummary } from './invoiceSerializers';
 import { limitsToUsageLimits, normalizeLimits } from './billingAccounts';
 import { serializeBillingAccount, serializeWorkspaceBillingPreview } from './serializers';
@@ -49,7 +50,7 @@ export const resolveInvoicePastDue = (account: BillingAccount, invoices?: Charge
 export const applyLiveChargebeeToSerializedAccount = (
 	account: BillingAccount & { _id: ObjectId },
 	subscription: ChargebeeSubscription,
-	options: { invoicePastDue?: boolean } = {},
+	options: { invoicePastDue?: boolean; paused?: boolean } = {},
 ) => {
 	const mirror = buildChargebeeMirrorUpdate(account, subscription, options);
 	const serialized = serializeBillingAccount(account);
@@ -164,7 +165,9 @@ export const buildChargebeeBillingDetail = async (account: BillingAccount & { _i
 
 		if (subscription) {
 			const invoicePastDue = resolveInvoicePastDue(account, fetchedInvoices);
-			serializedAccount = applyLiveChargebeeToSerializedAccount(account, subscription, { invoicePastDue });
+			serializedAccount = applyLiveChargebeeToSerializedAccount(account, subscription, {
+				invoicePastDue, paused: await hasWorkspacePause(await getDb(), account.workspaceId),
+			});
 		}
 	}
 

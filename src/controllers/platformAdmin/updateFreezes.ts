@@ -31,6 +31,7 @@ class WorkspaceUpdateConflict extends Error {}
  * @return {Promise<APIGatewayProxyResult>} Updated workspace freeze state payload
  */
 export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> => {
+	let cancelledPause = false;
 	try {
 		const operatorResult = await requirePlatformOperator(event);
 		if (!operatorResult.ok) return operatorResult.response;
@@ -105,7 +106,10 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 
 		if (workspace.workspacePause && !isWorkspacePaused(workspace)
 			&& (input.usageFreezeEnabled || input.accessFreezeEnabled || endedAt)) {
+			if (workspace.deletionJobId) throw new WorkspaceUpdateConflict();
 			await cancelWorkspacePause(workspaceObjectId);
+			cancelledPause = true;
+			workspace.workspacePause = undefined;
 		}
 
 		const now = new Date();
@@ -148,11 +152,14 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 				const accounts = tx.collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION);
 				const current = await accounts.findOne(lock, { session });
 				if (!current) throw new WorkspaceUpdateConflict();
-				const mirror = subscription ? buildChargebeeMirrorUpdate(current, subscription, { paused: Boolean(workspace.workspacePause) }) : {};
+				const mirror = subscription ? buildChargebeeMirrorUpdate(current, subscription, { paused: isWorkspacePaused(workspace) }) : {};
 				await accounts.updateOne(lock, { $set: { ...mirror, updatedAt: now } }, { session });
 			}
 			const result = await tx.collection<Workspace>('workspaces').findOneAndUpdate(
-				{ _id: workspaceObjectId, deletionJobId: { $exists: false }, contractUpdatedAt: workspace.contractUpdatedAt ?? { $exists: false } },
+				{
+					_id: workspaceObjectId, deletionJobId: { $exists: false }, contractUpdatedAt: workspace.contractUpdatedAt ?? { $exists: false },
+					'workspacePause.operationId': workspace.workspacePause?.operationId ?? { $exists: false },
+				},
 				{ ...(Object.keys(updates).length ? { $set: updates } : {}), ...(Object.keys(unsets).length ? { $unset: unsets } : {}) },
 				{ returnDocument: 'after', session },
 			);
@@ -182,6 +189,10 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			data: serializeWorkspaceFreezes(updated),
 		});
 	} catch (error) {
+		if (cancelledPause) {
+			logError('Freeze update failed after cancelling the scheduled pause', error);
+			return ResponseWrapper.conflict('The scheduled pause was cancelled. Refresh to verify the freeze before trying again.');
+		}
 		if (error instanceof PauseConflictError) return ResponseWrapper.conflict(error.message);
 		if (error instanceof WorkspaceUpdateConflict) {
 			return ResponseWrapper.conflict('Workspace changed or deletion started. Refresh and try again.');
