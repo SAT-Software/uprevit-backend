@@ -1,7 +1,13 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { ObjectId } from 'mongodb';
 
 jest.mock('../../utils/db', () => ({ getDb: jest.fn() }));
+jest.mock('../../config/chargebeeConfig', () => ({
+	...(jest.requireActual('../../config/chargebeeConfig') as object),
+	getChargebeeSite: () => 'test-site',
+	getChargebeeApiKey: () => 'unused',
+	isChargebeeConfigured: () => true,
+}));
 jest.mock('../../utils/billing/chargebeeClient', () => {
 	const actual = jest.requireActual('../../utils/billing/chargebeeClient') as object;
 	return {
@@ -13,7 +19,6 @@ jest.mock('../../utils/billing/chargebeeClient', () => {
 		removeChargebeeScheduledChanges: jest.fn(),
 		changeChargebeeTermEnd: jest.fn(),
 		closePendingChargebeeInvoices: jest.fn(),
-		retrieveChargebeeCoupon: jest.fn(),
 	};
 });
 jest.mock('../../utils/billing/billingAccounts', () => ({
@@ -45,6 +50,20 @@ import {
 } from '../../utils/billing/pause';
 
 const mocked = (fn: unknown) => fn as jest.Mock<(...args: any[]) => any>;
+
+const seatCoupon = (id: string, percent: number, priceId = 'user-USD-Monthly') => ({
+	id, status: 'active', duration_type: 'forever', apply_on: 'each_specified_item',
+	discount_type: 'percentage', discount_percentage: percent,
+	item_constraints: [{ item_type: 'addon', constraint: 'specific', item_price_ids: [priceId] }],
+});
+
+const mockCoupons = (...coupons: ReturnType<typeof seatCoupon>[]) => {
+	jest.spyOn(global, 'fetch').mockImplementation(async (url) => {
+		const coupon = coupons.find(({ id }) => String(url).endsWith(`/coupons/${id}`));
+		if (!coupon) throw new Error('Unexpected coupon request');
+		return Response.json({ coupon });
+	});
+};
 
 const previewQuote = async (workspaceId: ObjectId) => {
 	mocked(client.estimateChargebeeSubscriptionItems).mockResolvedValue(null);
@@ -127,6 +146,10 @@ const startedPause = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('workspace pause', () => {
+	afterEach(() => {
+		jest.restoreAllMocks();
+	});
+
 	beforeEach(() => {
 		jest.clearAllMocks();
 		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY = 'user-USD-Monthly';
@@ -150,7 +173,7 @@ describe('workspace pause', () => {
 		mocked(getDb).mockResolvedValue({ collection: () => collection });
 		mocked(getBillingAccountByWorkspaceId).mockResolvedValue({ _id: new ObjectId(), workspaceId, chargebee: { subscriptionId: 'sub_1' } });
 		mocked(countActiveSeatsByClass).mockResolvedValue({ full: 8, approver: 0, manager: 1 });
-		mocked(client.retrieveChargebeeCoupon).mockImplementation(async (id: string) => ({ id, status: 'active' }));
+		mockCoupons(seatCoupon('seat-20', 20));
 	});
 
 	it('bills SSO for every current member while paused', async () => {
@@ -292,11 +315,15 @@ describe('workspace pause', () => {
 
 	it('resumes by moving the term end to now and adding current seats and live coupons back', async () => {
 		workspace.workspacePause = startedPause();
+		workspace.workspacePause.coupons.push({ id: 'extra-5' });
+		mockCoupons(seatCoupon('seat-20', 20), seatCoupon('extra-5', 5));
 		mocked(client.retrieveChargebeeSubscription).mockResolvedValue(subscription({ subscription_items: pausedItems }));
 		mocked(client.updateChargebeeSubscriptionItems).mockResolvedValue(subscription());
 		const before = Date.now();
 
-		await resumeWorkspacePause(workspaceId, { quote: await previewQuote(workspaceId) });
+		const quote = await previewQuote(workspaceId);
+		expect(mocked(client.estimateChargebeeSubscriptionItems).mock.calls[0][1].couponIds).toEqual(['seat-20']);
+		await resumeWorkspacePause(workspaceId, { quote });
 
 		expect(client.closePendingChargebeeInvoices).toHaveBeenCalledWith('sub_1');
 		const [termSubscriptionId, termEndsAt, termKey] = mocked(client.changeChargebeeTermEnd).mock.calls[0];
@@ -318,7 +345,7 @@ describe('workspace pause', () => {
 		workspace.workspacePause = startedPause();
 		mocked(client.retrieveChargebeeSubscription).mockResolvedValue(subscription({ subscription_items: pausedItems }));
 		const quote = await previewQuote(workspaceId);
-		mocked(client.retrieveChargebeeCoupon).mockResolvedValue({ id: 'seat-20', status: 'archived' });
+		mockCoupons({ ...seatCoupon('seat-20', 20), status: 'archived' });
 
 		await expect(resumeWorkspacePause(workspaceId, { quote })).rejects.toThrow('changed since the preview');
 		expect(workspace.workspacePause.status).toBe('paused');
@@ -385,11 +412,20 @@ describe('workspace pause', () => {
 
 	it('leaves inactive and time-limited coupons for support instead of re-applying them', async () => {
 		workspace.workspacePause = startedPause();
+		workspace.workspacePause.coupons.push({ id: 'sso' }, { id: 'limited' }, { id: 'invoice' });
 		mocked(client.retrieveChargebeeSubscription).mockResolvedValue(subscription({ subscription_items: pausedItems }));
-		mocked(client.retrieveChargebeeCoupon).mockResolvedValue({ id: 'seat-20', status: 'archived' });
+		mockCoupons(
+			{ ...seatCoupon('seat-20', 20), status: 'archived' },
+			seatCoupon('sso', 10, 'sso-USD-Monthly'),
+			{ ...seatCoupon('limited', 10), duration_type: 'limited_period' },
+			{ ...seatCoupon('invoice', 10), apply_on: 'invoice_amount' },
+		);
 		mocked(client.updateChargebeeSubscriptionItems).mockResolvedValue(subscription());
 
-		await resumeWorkspacePause(workspaceId, { quote: await previewQuote(workspaceId) });
+		mocked(client.estimateChargebeeSubscriptionItems).mockResolvedValue(null);
+		const preview = await previewWorkspaceResume(workspaceId);
+		expect(preview.discountsForSupport).toBe(5);
+		await resumeWorkspacePause(workspaceId, { quote: preview.quote });
 
 		const [, update] = mocked(client.updateChargebeeSubscriptionItems).mock.calls[0];
 		expect(update.couponIds).toEqual([]);
