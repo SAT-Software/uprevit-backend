@@ -251,10 +251,14 @@ export const markExportJobFailed = async ({
 	jobId,
 	errorMessage,
 	failedAt,
+	workspaceCursor,
+	staleBefore,
 }: {
 	jobId: ObjectId;
 	errorMessage: string;
 	failedAt?: Date;
+	workspaceCursor?: string;
+	staleBefore?: Date;
 }): Promise<ExportJobDocument | null> => {
 	const collection = await getCollection();
 	const now = failedAt ?? new Date();
@@ -263,6 +267,12 @@ export const markExportJobFailed = async ({
 		{
 			_id: jobId,
 			status: { $nin: TERMINAL_EXPORT_JOB_STATUSES },
+			...(workspaceCursor && {
+				target: 'workspace',
+				'workspaceExport.leaseUntil': { $exists: false },
+				$or: [{ 'workspaceExport.cursor': workspaceCursor }, { 'workspaceExport.pendingFrom': workspaceCursor }],
+			}),
+			...(staleBefore && { activeWorkspaceExport: true, updatedAt: { $lt: staleBefore } }),
 		},
 		{
 			$set: {

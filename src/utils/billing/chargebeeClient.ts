@@ -323,23 +323,50 @@ export const changeChargebeeTermEnd = async (
 };
 
 export const closePendingChargebeeInvoices = async (subscriptionId: string): Promise<void> => {
-	const result = await chargebeeRequest<ChargebeeListResponse<ChargebeeInvoice>>({
-		method: 'GET',
-		path: '/invoices',
-		query: { 'subscription_id[is]': subscriptionId, 'status[is]': 'pending', limit: 10 },
-	});
-	for (const { invoice } of result.list) {
-		await chargebeeRequest({ method: 'POST', path: `/invoices/${encodeURIComponent(invoice.id)}/close`, idempotencyKey: `close:${invoice.id}` });
+	const ids = new Set<string>();
+	let offset: string | undefined;
+	do {
+		const result: ChargebeeListResponse<ChargebeeInvoice> = await chargebeeRequest({
+			method: 'GET',
+			path: '/invoices',
+			query: { 'subscription_id[is]': subscriptionId, 'status[is]': 'pending', limit: 100, offset },
+		});
+		for (const { invoice } of result.list) ids.add(invoice.id);
+		offset = result.next_offset;
+	} while (offset);
+	for (const id of ids) {
+		await chargebeeRequest({ method: 'POST', path: `/invoices/${encodeURIComponent(id)}/close`, idempotencyKey: `close:${id}` });
 	}
 };
 
-export const retrieveChargebeeCoupon = async (couponId: string): Promise<{ id: string; status?: string }> => {
-	const result = await chargebeeRequest<{ coupon: { id: string; status?: string } }>({
+type ChargebeeCoupon = {
+	id: string;
+	status: string;
+	duration_type: string;
+	apply_on: string;
+	discount_type: string;
+	discount_percentage?: number;
+	item_constraints?: Array<{ item_type: string; constraint: string; item_price_ids?: string[] }>;
+};
+
+export const retrieveChargebeeCoupon = async (couponId: string) => {
+	const result = await chargebeeRequest<{ coupon: ChargebeeCoupon }>({
 		method: 'GET',
 		path: `/coupons/${encodeURIComponent(couponId)}`,
 	});
 
-	return result.coupon;
+	const coupon = result.coupon;
+	const constraints = coupon.item_constraints?.filter((item) => item.constraint !== 'none') ?? [];
+	const percent = coupon.discount_percentage;
+	if (coupon.id !== couponId || coupon.duration_type !== 'forever' || coupon.apply_on !== 'each_specified_item'
+		|| coupon.discount_type !== 'percentage' || typeof percent !== 'number' || !(percent > 0)
+		|| !constraints.length || constraints.some((item) => item.item_type !== 'addon'
+			|| item.constraint !== 'specific' || !item.item_price_ids?.length)) return null;
+	const priceIds = constraints.flatMap((item) => item.item_price_ids ?? []);
+	return {
+		id: coupon.id, status: coupon.status,
+		discounts: Object.fromEntries(priceIds.map((id) => [id, percent])),
+	};
 };
 
 export const retrieveChargebeeSubscriptionWithScheduledChanges = async (

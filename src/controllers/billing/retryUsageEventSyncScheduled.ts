@@ -38,17 +38,15 @@ export const lambdaHandler = withTelemetry(async (_event: ScheduledEvent): Promi
 			logError('Scheduled past due refresh failed', error);
 			return 0;
 		});
-		const pausesReconciled = await reconcileWorkspacePauses().catch((error) => {
-			logError('Scheduled pause reconcile failed', error);
-			return 0;
-		});
+		const pauses = await reconcileWorkspacePauses();
 		console.log(JSON.stringify({
 			message: 'Chargebee usage event retry job completed',
 			...result,
 			pastDueRefreshed,
-			pausesReconciled,
+			pausesReconciled: pauses.reconciled,
+			pausesFailed: pauses.failed,
 		}));
-		await sendHeartbeat(true);
+		await sendHeartbeat(pauses.failed === 0);
 	} catch (error) {
 		logError('Scheduled Chargebee usage event retry failed', error);
 		await sendHeartbeat(false);

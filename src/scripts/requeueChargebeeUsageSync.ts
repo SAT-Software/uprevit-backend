@@ -19,10 +19,17 @@ const main = async () => {
 	await client.connect();
 	try {
 		const collection = client.db(DB_NAME).collection<UsageEvent>(USAGE_EVENTS_COLLECTION);
+		const cutoff = new Date(Date.now() - CHARGEBEE_USAGE_WINDOW_MS);
+		const manual = await collection.countDocuments({
+			metric: 'stored_bytes',
+			'chargebeeSync.status': 'manual_correction_required',
+			$or: [{ occurredAt: { $lte: cutoff } }, { storageSubscriptionId: { $exists: false } }],
+		});
+		console.log(`${manual} expired or unbound storage readings require manual reconciliation and will not be requeued`);
 		const filter = {
 			$or: [
 				{ metric: 'completed_export' as const },
-				{ metric: 'stored_bytes' as const, occurredAt: { $gt: new Date(Date.now() - CHARGEBEE_USAGE_WINDOW_MS) } },
+				{ metric: 'stored_bytes' as const, occurredAt: { $gt: cutoff }, storageSubscriptionId: { $exists: true } },
 			],
 			'chargebeeSync.status': 'manual_correction_required' as const,
 		};

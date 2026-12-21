@@ -128,6 +128,7 @@ export type UsageEvent = {
 	billingPeriodEnd: Date;
 	metadata?: Record<string, unknown>;
 	coveredUploads?: Array<{ key: string; sizeBytes: number }>;
+	storageSubscriptionId?: string;
 	chargebeeSync?: UsageEventChargebeeSync;
 	createdAt: Date;
 	updatedAt: Date;

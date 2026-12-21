@@ -395,7 +395,11 @@ export const lambdaHandler = withTelemetry(async (event: SQSEvent): Promise<SQSB
 
 			if (parsedMessage?.jobId && shouldStopRetry && ObjectId.isValid(parsedMessage.jobId)) {
 				const failedJobId = new ObjectId(parsedMessage.jobId);
-				const failed = await markExportJobFailed({ jobId: failedJobId, errorMessage: toFailureMessage(error) });
+				const failed = await markExportJobFailed({
+					jobId: failedJobId,
+					errorMessage: toFailureMessage(error),
+					...(parsedMessage.target === 'workspace' && { workspaceCursor: parsedMessage.cursor }),
+				});
 				if (failed?.target === 'workspace') await cleanWorkspaceExport(failed);
 				await recordUsageForCompletedExportJob(failedJobId).catch((billingError) => {
 					logError('Failed to bill completed export job', billingError, { jobId: parsedMessage?.jobId });

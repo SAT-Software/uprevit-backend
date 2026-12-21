@@ -51,6 +51,7 @@ export type Workspace = {
 	offboarding?: {
 		hold?: boolean;
 		exportStatus?: 'none' | 'requested' | 'delivered';
+		exportJobId?: ObjectId;
 		earlyRequest?: string;
 		revision: ObjectId;
 	};

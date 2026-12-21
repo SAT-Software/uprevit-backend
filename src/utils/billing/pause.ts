@@ -41,6 +41,18 @@ const workspaces = async () => (await getDb()).collection<Workspace>('workspaces
 const seatItemPriceIds = (): Set<string> =>
 	new Set([...getChargebeeSeatAddonItemPriceIds(), ...getChargebeeApproverSeatAddonItemPriceIds()]);
 
+const requireSeatPrices = () => {
+	const full = getChargebeeSeatAddonItemPriceIds();
+	const approver = getChargebeeApproverSeatAddonItemPriceIds();
+	if (!full.length || !approver.length || full.some((id) => approver.includes(id))
+		|| getChargebeeSsoAddonItemPriceIds().some((id) => seatItemPriceIds().has(id))) {
+		throw new PauseConflictError('Seat prices are not configured correctly. Contact Uprevit support.');
+	}
+};
+
+const isDefinitiveRejection = (error: unknown) =>
+	error instanceof ChargebeeRequestError && error.status < 500 && ![408, 409, 429].includes(error.status);
+
 const recurringItems = (subscription: ChargebeeSubscription): WorkspacePauseItem[] =>
 	(subscription.subscription_items ?? [])
 		.filter((item) => item.item_type !== 'charge')
@@ -79,6 +91,14 @@ const pauseBlocker = (workspace: Workspace): string | null =>
 		? 'Pause is not available while the workspace is frozen or being offboarded'
 		: null;
 
+const pauseGuard = (workspace: Workspace) => ({
+	deletionJobId: { $exists: false },
+	endedAt: { $exists: false },
+	contractUpdatedAt: workspace.contractUpdatedAt ?? { $exists: false },
+	'workspaceAccessFreeze.enabled': workspace.workspaceAccessFreeze?.enabled ?? { $exists: false },
+	'workspaceUsageFreeze.enabled': workspace.workspaceUsageFreeze?.enabled ?? { $exists: false },
+});
+
 const loadPauseContext = async (workspaceId: ObjectId) => {
 	const workspace = await (await workspaces()).findOne({ _id: workspaceId });
 	if (!workspace) throw new PauseConflictError('Workspace not found');
@@ -109,13 +129,6 @@ const confirmPause = async (workspaceId: ObjectId, operationId: string): Promise
 const isAwaitingConfirmation = (pause: WorkspacePause, now = Date.now()): boolean =>
 	!pause.confirmedAt && now - pause.requestedAt.getTime() < SCHEDULE_CONFIRM_GRACE_MS;
 
-const clearPause = async (workspaceId: ObjectId, operationId?: string): Promise<void> => {
-	await (await workspaces()).updateOne(
-		{ _id: workspaceId, 'workspacePause.operationId': operationId },
-		{ $unset: { workspacePause: '' } },
-	);
-};
-
 const clearScheduledPause = async (workspaceId: ObjectId, operationId?: string, beforeStart = true): Promise<boolean> => {
 	const result = await (await workspaces()).updateOne(
 		{
@@ -130,10 +143,11 @@ const clearScheduledPause = async (workspaceId: ObjectId, operationId?: string, 
 };
 
 export const requestWorkspacePause = async (workspaceId: ObjectId, actor: PauseActor): Promise<Workspace> => {
-	const { workspace, subscriptionId } = await loadPauseContext(workspaceId);
+	const { workspace, account, subscriptionId } = await loadPauseContext(workspaceId);
 	if (workspace.workspacePause) throw new PauseConflictError('A pause is already scheduled or active');
 	const blocker = pauseBlocker(workspace);
 	if (blocker) throw new PauseConflictError(blocker);
+	requireSeatPrices();
 
 	const subscription = await retrieveChargebeeSubscription(subscriptionId);
 	if (subscription.status !== 'active' || !subscription.current_term_end) {
@@ -142,15 +156,23 @@ export const requestWorkspacePause = async (workspaceId: ObjectId, actor: PauseA
 	if (subscription.has_scheduled_changes) {
 		throw new PauseConflictError('The subscription already has a scheduled change. Contact Uprevit support.');
 	}
+	const ssoItems = recurringItems(subscription).filter((item) => getChargebeeSsoAddonItemPriceIds().includes(item.itemPriceId));
+	if (ssoItems.length > 1 || (account.sso && account.sso.enabled !== Boolean(ssoItems.length))) {
+		throw new PauseConflictError('The subscription does not match workspace SSO settings. Contact Uprevit support.');
+	}
 
+	const counts = await countActiveSeatsByClass(workspaceId);
 	const now = new Date();
+	if (subscription.current_term_end * 1000 <= now.getTime() + TERM_START_TOLERANCE_MS) {
+		throw new PauseConflictError('The subscription is renewing. Try again after renewal.');
+	}
 	const pause: WorkspacePause = {
 		status: 'scheduled',
 		requestedAt: now,
 		requestedBy: actor,
 		subscriptionId,
 		startsAt: new Date(subscription.current_term_end * 1000),
-		target: buildPauseTarget(subscription, await countActiveSeatsByClass(workspaceId)),
+		target: buildPauseTarget(subscription, counts),
 		coupons: (subscription.coupons ?? []).map((coupon) => ({
 			id: coupon.coupon_id,
 			...(coupon.apply_till ? { applyTill: new Date(coupon.apply_till * 1000) } : {}),
@@ -159,7 +181,7 @@ export const requestWorkspacePause = async (workspaceId: ObjectId, actor: PauseA
 		updatedAt: now,
 	};
 	const claimed = await (await workspaces()).findOneAndUpdate(
-		{ _id: workspaceId, workspacePause: { $exists: false }, deletionJobId: { $exists: false }, endedAt: { $exists: false } },
+		{ _id: workspaceId, workspacePause: { $exists: false }, ...pauseGuard(workspace) },
 		{ $set: { workspacePause: pause } },
 		{ returnDocument: 'after' },
 	);
@@ -172,12 +194,13 @@ export const requestWorkspacePause = async (workspaceId: ObjectId, actor: PauseA
 			`pause:${pause.operationId}`,
 		);
 	} catch (error) {
-		const applied = (!(error instanceof ChargebeeRequestError) || error.status >= 500)
-			&& await findScheduledChange(pause).catch(() => 'unknown');
-		if (applied === 'unknown') return claimed;
-		if (applied !== 'pause') {
-			await clearScheduledPause(workspaceId, pause.operationId);
+		if (isDefinitiveRejection(error)) {
+			await clearScheduledPause(workspaceId, pause.operationId, false);
 			throw error;
+		}
+		const applied = await findScheduledChange(pause).catch(() => 'unknown');
+		if (applied !== 'pause') {
+			throw new PauseConflictError('Billing has not confirmed the pause. Check its status again in a few minutes.');
 		}
 	}
 	await confirmPause(workspaceId, pause.operationId as string);
@@ -209,6 +232,7 @@ export const cancelWorkspacePause = async (workspaceId: ObjectId): Promise<void>
 };
 
 const buildResumeItems = async (workspaceId: ObjectId, subscription: ChargebeeSubscription): Promise<WorkspacePauseItem[]> => {
+	requireSeatPrices();
 	const counts = await countActiveSeatsByClass(workspaceId);
 	const [userItemPriceId] = getChargebeeSeatAddonItemPriceIds();
 	const [approverItemPriceId] = getChargebeeApproverSeatAddonItemPriceIds();
@@ -238,13 +262,20 @@ const assertResumable = async (workspace: Workspace): Promise<{ pause: Workspace
 const resolveResumeCoupons = async (pause: WorkspacePause, now = Date.now()) => {
 	const apply: string[] = [];
 	const support: string[] = [];
+	const discounts = new Map<string, number>();
+	const seats = seatItemPriceIds();
 	for (const coupon of pause.coupons ?? []) {
 		if (coupon.applyTill) {
 			if (coupon.applyTill.getTime() > now) support.push(coupon.id);
 			continue;
 		}
-		const { status } = await retrieveChargebeeCoupon(coupon.id);
-		(status === 'active' ? apply : support).push(coupon.id);
+		const live = await retrieveChargebeeCoupon(coupon.id);
+		const amounts = Object.entries(live?.discounts ?? {});
+		if (live?.status === 'active' && amounts.every(([id, percent]) =>
+			seats.has(id) && (discounts.get(id) ?? 0) + percent <= 20)) {
+			apply.push(coupon.id);
+			for (const [id, percent] of amounts) discounts.set(id, (discounts.get(id) ?? 0) + percent);
+		} else support.push(coupon.id);
 	}
 	return { apply, support };
 };
@@ -294,6 +325,14 @@ const isTermMovedTo = (subscription: ChargebeeSubscription, termEndsAt: Date): b
 	return subscription.current_term_end === target || (subscription.current_term_start ?? 0) >= target;
 };
 
+const canReuseMovedTerm = (pause: WorkspacePause, subscription?: ChargebeeSubscription): boolean => {
+	if (!pause.resumeTermMoved || !pause.resumeTermEndsAt) return false;
+	if (pause.status === 'resuming') return true;
+	const end = pause.resumeTermEndsAt;
+	return Boolean(subscription && isTermMovedTo(subscription, end)
+		&& (end.getTime() >= Date.now() || end.toISOString().slice(0, 10) === new Date().toISOString().slice(0, 10)));
+};
+
 export const resumeWorkspacePause = async (
 	workspaceId: ObjectId,
 	{ retry = false, quote }: { retry?: boolean; quote?: string } = {},
@@ -303,17 +342,21 @@ export const resumeWorkspacePause = async (
 	let operationId = pause.operationId as string;
 	let items = pause.resumeItems ?? [];
 	let couponIds = pause.resumeCouponIds ?? [];
+	let termMoved = canReuseMovedTerm(pause, current);
+	let leaseTime: Date;
 
 	if (pause.status === 'resuming') {
 		if (!retry) throw new PauseConflictError('Resume is already in progress');
+		leaseTime = new Date();
 		const leased = await (await workspaces()).updateOne(
 			{
 				_id: workspaceId,
 				'workspacePause.operationId': operationId,
 				'workspacePause.status': 'resuming',
+				...pauseGuard(workspace),
 				'workspacePause.updatedAt': { $lt: new Date(Date.now() - RESUME_RETRY_AFTER_MS) },
 			},
-			{ $set: { 'workspacePause.updatedAt': new Date() } },
+			{ $set: { 'workspacePause.updatedAt': leaseTime } },
 		);
 		if (!leased.modifiedCount) return;
 	} else {
@@ -333,36 +376,56 @@ export const resumeWorkspacePause = async (
 				couponIds: coupons.support,
 			});
 		}
+		leaseTime = new Date();
 		const claimed = await (await workspaces()).updateOne(
 			{
 				_id: workspaceId,
 				'workspacePause.operationId': pause.operationId,
 				'workspacePause.status': pause.status,
 				'workspacePause.updatedAt': pause.updatedAt,
+				...pauseGuard(workspace),
 			},
 			{ $set: {
 				'workspacePause.status': 'resuming',
 				'workspacePause.operationId': operationId,
 				'workspacePause.resumeItems': items,
 				'workspacePause.resumeCouponIds': couponIds,
-				'workspacePause.updatedAt': new Date(),
-			} },
+				'workspacePause.updatedAt': leaseTime,
+			}, ...(!termMoved && { $unset: { 'workspacePause.resumeTermMoved': '' as const, 'workspacePause.resumeTermEndsAt': '' as const } }) },
 		);
 		if (!claimed.modifiedCount) throw new PauseConflictError('Resume is already in progress');
 	}
 
-	let termMoved = Boolean(pause.resumeTermMoved);
-	let subscription: ChargebeeSubscription;
-	try {
-		if (!termMoved && pause.resumeTermEndsAt) {
-			termMoved = isTermMovedTo(await retrieveChargebeeSubscription(pause.subscriptionId), pause.resumeTermEndsAt);
+	const lease = { _id: workspaceId, 'workspacePause.operationId': operationId, 'workspacePause.updatedAt': leaseTime };
+	const finish = async (subscription: ChargebeeSubscription) => {
+		const cleared = await (await workspaces()).updateOne(lease, { $unset: { workspacePause: '' } });
+		if (!cleared.modifiedCount) return;
+		await applyChargebeeSubscriptionMirror({ account, subscription }).catch((error) => {
+			logError('Mirror after resume failed', error, { workspaceId: workspaceId.toString() });
+		});
+	};
+	if (pause.status === 'resuming') {
+		const live = await retrieveChargebeeSubscription(pause.subscriptionId);
+		if (live.status !== 'active' || live.has_scheduled_changes || !items.length) {
+			throw new PauseConflictError('Subscription changed during resume. Contact Uprevit support.');
 		}
+		if (pause.resumeTermEndsAt) termMoved ||= isTermMovedTo(live, pause.resumeTermEndsAt);
+		if (termMoved && matchesScheduledTarget(live, items)
+			&& couponIds.every((id) => live.coupons?.some((coupon) => coupon.coupon_id === id))) {
+			return finish(live);
+		}
+		if (!matchesTarget(live, pause.target)) {
+			throw new PauseConflictError('Subscription items changed during resume. Contact Uprevit support.');
+		}
+	}
+	try {
 		if (!termMoved) {
 			const termEndsAt = new Date(Date.now() + RESUME_RENEWAL_DELAY_MS);
-			await (await workspaces()).updateOne(
-				{ _id: workspaceId, 'workspacePause.operationId': operationId },
+			const saved = await (await workspaces()).updateOne(
+				lease,
 				{ $set: { 'workspacePause.resumeTermEndsAt': termEndsAt } },
 			);
+			if (!saved.matchedCount) return;
 			await closePendingChargebeeInvoices(pause.subscriptionId);
 			await changeChargebeeTermEnd(
 				pause.subscriptionId,
@@ -370,39 +433,35 @@ export const resumeWorkspacePause = async (
 				`resume-term:${operationId}:${Math.floor(termEndsAt.getTime() / 1000)}`,
 			);
 			termMoved = true;
-			await (await workspaces()).updateOne(
-				{ _id: workspaceId, 'workspacePause.operationId': operationId },
+			const moved = await (await workspaces()).updateOne(
+				lease,
 				{ $set: { 'workspacePause.resumeTermMoved': true } },
 			);
+			if (!moved.matchedCount) return;
 		}
 		await closePendingChargebeeInvoices(pause.subscriptionId);
-		subscription = await updateChargebeeSubscriptionItems(
+		const subscription = await updateChargebeeSubscriptionItems(
 			pause.subscriptionId,
 			{ items, changeOption: 'immediately', prorate: true, couponIds },
 			`resume:${operationId}`,
 		);
+		await finish(subscription);
 	} catch (error) {
-		if (error instanceof ChargebeeRequestError && error.status < 500) {
+		if (isDefinitiveRejection(error)) {
 			await (await workspaces()).updateOne(
-				{ _id: workspaceId, 'workspacePause.operationId': operationId },
+				lease,
 				{
 					$set: { 'workspacePause.status': 'paused', 'workspacePause.updatedAt': new Date() },
 					$unset: {
 						'workspacePause.resumeItems': '',
 						'workspacePause.resumeCouponIds': '',
-						'workspacePause.resumeTermEndsAt': '',
-						'workspacePause.resumeTermMoved': '',
+						...(!termMoved && { 'workspacePause.resumeTermEndsAt': '' as const, 'workspacePause.resumeTermMoved': '' as const }),
 					},
 				},
 			);
 		}
 		throw error;
 	}
-
-	await clearPause(workspaceId, operationId);
-	await applyChargebeeSubscriptionMirror({ account, subscription }).catch((error) => {
-		logError('Mirror after resume failed', error, { workspaceId: workspaceId.toString() });
-	});
 };
 
 export type WorkspacePauseAction = 'request' | 'cancel' | 'preview' | 'resume';
@@ -436,11 +495,6 @@ export const runWorkspacePauseAction = async (
 	return { pause: workspace ? serializeWorkspacePause(workspace) : null };
 };
 
-/**
- * Confirms scheduled pauses against Chargebee and finishes resumes whose outcome was not confirmed.
- * @param {Date} now Current time
- * @return {Promise<number>} Workspaces reconciled
- */
 const syncPausedSso = async (workspaceId: ObjectId, pause: WorkspacePause, subscription: ChargebeeSubscription): Promise<void> => {
 	const seats = seatItemPriceIds();
 	if (!hasStarted(subscription, pause) || recurringItems(subscription).some((item) => seats.has(item.itemPriceId))) return;
@@ -479,12 +533,18 @@ const syncPausedSso = async (workspaceId: ObjectId, pause: WorkspacePause, subsc
 	);
 };
 
-export const reconcileWorkspacePauses = async (now = new Date()): Promise<number> => {
+/**
+ * Confirms scheduled pauses against Chargebee and finishes resumes whose outcome was not confirmed.
+ * @param {Date} now Current time
+ * @return {Promise<object>} Workspaces reconciled and failed
+ */
+export const reconcileWorkspacePauses = async (now = new Date()) => {
 	const pending = await (await workspaces()).find(
 		{ workspacePause: { $exists: true } },
 		{ projection: { _id: 1, workspacePause: 1 } },
 	).toArray();
 	let reconciled = 0;
+	let failed = 0;
 
 	for (const { _id: workspaceId, workspacePause: pause } of pending) {
 		if (!workspaceId || !pause) continue;
@@ -503,7 +563,7 @@ export const reconcileWorkspacePauses = async (now = new Date()): Promise<number
 				}
 			} else if (pause.status === 'scheduled') {
 				const account = await getBillingAccountByWorkspaceId(workspaceId);
-				if (!account) continue;
+				if (!account || account.chargebee?.subscriptionId !== pause.subscriptionId) continue;
 				const subscription = await retrieveChargebeeSubscription(pause.subscriptionId);
 				const seats = seatItemPriceIds();
 				if (hasStarted(subscription, pause) && recurringItems(subscription).some((item) => seats.has(item.itemPriceId))) {
@@ -517,7 +577,12 @@ export const reconcileWorkspacePauses = async (now = new Date()): Promise<number
 					continue;
 				}
 				await applyChargebeeSubscriptionMirror({ account, subscription });
-				if (!pause.ssoSyncedAt) await syncPausedSso(workspaceId, pause, subscription);
+				const updated = await (await workspaces()).findOne({
+					_id: workspaceId, 'workspacePause.operationId': pause.operationId, 'workspacePause.status': 'paused',
+				}, { projection: { workspacePause: 1 } });
+				if (updated?.workspacePause && !updated.workspacePause.ssoSyncedAt) {
+					await syncPausedSso(workspaceId, updated.workspacePause, subscription);
+				}
 			} else if (pause.status === 'paused' && !pause.ssoSyncedAt) {
 				await syncPausedSso(workspaceId, pause, await retrieveChargebeeSubscription(pause.subscriptionId));
 			} else {
@@ -525,9 +590,10 @@ export const reconcileWorkspacePauses = async (now = new Date()): Promise<number
 			}
 			reconciled += 1;
 		} catch (error) {
+			failed += 1;
 			logError('Workspace pause reconcile failed', error, { workspaceId: workspaceId.toString() });
 		}
 	}
 
-	return reconciled;
+	return { reconciled, failed };
 };

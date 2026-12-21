@@ -358,6 +358,7 @@ export const streamExportObjectToKey = async ({ key, body, contentType }: { key:
 
 export const getExportObjectStream = async (key: string): Promise<Readable> => {
 	const object = await client.send(new GetObjectCommand({ Bucket: exportsBucket, Key: key }));
+	if (!object.Body) throw new Error("Export object has no body");
 	return object.Body as Readable;
 };
 
@@ -386,6 +387,7 @@ export const listWorkspaceObjects = async (prefix: string, bucket: "uploads" | "
 
 export const getUploadObjectStream = async (key: string, etag?: string): Promise<Readable> => {
 	const object = await client.send(new GetObjectCommand({ Bucket: uploadsBucket, Key: key, IfMatch: etag }));
+	if (!object.Body) throw new Error("Upload object has no body");
 	return object.Body as Readable;
 };
 

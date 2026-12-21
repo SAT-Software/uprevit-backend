@@ -59,6 +59,7 @@ export const recordUsageEvent = async ({
 	billingPeriodEnd,
 	metadata,
 	coveredUploads,
+	storageSubscriptionId,
 	chargebeeSync,
 }: {
 	workspaceId: ObjectId;
@@ -74,6 +75,7 @@ export const recordUsageEvent = async ({
 	billingPeriodEnd: Date;
 	metadata?: Record<string, unknown>;
 	coveredUploads?: UsageEvent['coveredUploads'];
+	storageSubscriptionId?: string;
 	chargebeeSync?: UsageEvent['chargebeeSync'];
 }): Promise<UsageEvent | null> => {
 	if (!Number.isFinite(quantity)) return null;
@@ -98,6 +100,7 @@ export const recordUsageEvent = async ({
 		billingPeriodEnd,
 		metadata,
 		...(coveredUploads?.length && { coveredUploads }),
+		...(storageSubscriptionId && { storageSubscriptionId }),
 		chargebeeSync,
 		createdAt: now,
 		updatedAt: now,
