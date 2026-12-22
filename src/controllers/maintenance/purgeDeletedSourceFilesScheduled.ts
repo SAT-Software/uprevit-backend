@@ -5,8 +5,9 @@ import { getWorkspaceById, isContractEnded } from '../../utils/billing/enforceme
 import { getDb } from '../../utils/db';
 import { DAY_MS, RESTORE_WINDOW_DAYS } from '../../utils/deletedSourceFiles';
 import { logError, logWarn } from '../../utils/logger';
-import { assetReferences } from '../../utils/offboardingStores';
+import { assetReferences } from '../../utils/assetReferences';
 import { deleteUploadObjects, sourceFileKeyPrefix } from '../../utils/s3-storage';
+import { protectedSourceFolderIds } from '../../utils/sourceFileProtection';
 import { withTelemetry } from '../../utils/telemetry';
 
 const PURGE_AFTER_DAYS = RESTORE_WINDOW_DAYS + 1;
@@ -35,9 +36,12 @@ export const purgeDeletedSourceFiles = async (now = new Date()) => {
 				result.skippedWorkspaces += 1;
 				continue;
 			}
+			const protectedIds = await protectedSourceFolderIds(db, workspaceId);
 			const due: Filter<DeletedSourceFile> = {
 				...expired,
 				workspace_id: workspaceId,
+				_id: { $nin: protectedIds },
+				parentId: { $nin: protectedIds },
 				$or: [{ type: 'folder' }, { key: { $regex: `^${sourceFileKeyPrefix(workspaceId)}` } }],
 			};
 			const records = await collection.find(due).sort({ deletedAt: 1 }).limit(WORKSPACE_BATCH_SIZE).toArray();

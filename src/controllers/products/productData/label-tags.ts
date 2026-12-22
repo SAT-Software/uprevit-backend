@@ -54,16 +54,21 @@ export function addLabelTag(
 	}
 }
 
+export const labelArtworkKey = (tag: Pick<LabelTag, 'key' | 'image'>) =>
+	toPersistedUploadKey(tag.key) || toPersistedUploadKey(tag.image) || '';
+
 /**
  * @param {LabelTag} updatedLabelTag - The updated data for the label tag.
  * @param {string} tab - The current tab being updated.
  * @param {string} action - The action being performed.
+ * @param {LabelTag} existing - The stored label tag.
  * @return {LabelTagReturn} An object containing the update query and updated data.
  */
 export function updateLabelTag(
 	updatedLabelTag: Required<LabelTag>,
 	tab: string,
 	action: string,
+	existing: LabelTag,
 ): LabelTagReturn {
 	try {
 		const isValidatedTab = validateTab(tab, 'label-tags', action);
@@ -79,19 +84,34 @@ export function updateLabelTag(
 		const objectIdValidation =validateAllObjectIds({id: updatedLabelTag.id})
 		if(objectIdValidation) throw new Error(objectIdValidation.body);
 
-		const updateQuery = {$set: {
-			'label_tags.data.$[elem].name': updatedLabelTag.name,
-			...(updatedLabelTag.description !== undefined && {
-				'label_tags.data.$[elem].description': updatedLabelTag.description
+		const key = labelArtworkKey(updatedLabelTag);
+		const artworkChanged = (updatedLabelTag.key !== undefined || updatedLabelTag.image !== undefined)
+			&& key !== labelArtworkKey(existing);
+		const updateQuery = {
+			$set: {
+				'label_tags.data.$[elem].name': updatedLabelTag.name,
+				...(updatedLabelTag.description !== undefined && {
+					'label_tags.data.$[elem].description': updatedLabelTag.description,
+				}),
+				'label_tags.data.$[elem].type': updatedLabelTag.type,
+				...(artworkChanged && {
+					'label_tags.data.$[elem].image': '',
+					'label_tags.data.$[elem].key': key,
+				}),
+			},
+			...(artworkChanged && {
+				$unset: {
+					'label_tags.data.$[elem].tagged_image': '',
+					'label_tags.data.$[elem].tagged_image_key': '',
+					'label_tags.data.$[elem].annotation_state': '',
+				},
 			}),
-			'label_tags.data.$[elem].type': updatedLabelTag.type,
-			'label_tags.data.$[elem].image': toPersistedUploadKey(updatedLabelTag.image),
-			...(updatedLabelTag.key !== undefined && {
-				'label_tags.data.$[elem].key': toPersistedUploadKey(updatedLabelTag.key),
-			}),
-		}, arrayFilters: [{'elem._id': new ObjectId(updatedLabelTag.id!)}]}
+			arrayFilters: [{ 'elem._id': new ObjectId(updatedLabelTag.id) }],
+		};
 
-		const updatedData = updatedLabelTag;
+		const updatedData = artworkChanged
+			? { ...updatedLabelTag, key, image: '', tagged_image: '', tagged_image_key: '', annotation_state: undefined }
+			: updatedLabelTag;
 
 		return {updateQuery, updatedData, error: null}
 	} catch (error) {

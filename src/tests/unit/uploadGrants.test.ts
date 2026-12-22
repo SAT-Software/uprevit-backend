@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { ObjectId } from 'mongodb';
 
-jest.mock('../../utils/db', () => ({ getDb: jest.fn() }));
+jest.mock('../../utils/db', () => ({
+	getDb: jest.fn(async () => ({
+		collection: () => ({ find: () => [], findOne: async () => null }),
+	})),
+}));
 jest.mock('../../utils/s3-storage', () => ({
 	...(jest.requireActual('../../utils/s3-storage') as object),
 	headUploadObject: jest.fn(),

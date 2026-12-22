@@ -18,7 +18,7 @@ import { updateLanguagesInformation } from './productData/languages';
 import { AddStandardSymbolsGraphics, AddSymbolsGraphics, deleteSymbolsGraphics, UpdateSymbolsGraphics } from './productData/symbols-graphics';
 import { addProductData, deleteProductData, updateProductData } from './productData/product-data';
 import { addOperationalParameters, deleteOperationalParameters, updateOperationalParameters } from './productData/operational-parameters';
-import { addLabelTag, deleteLabelTag, updateLabelTag, updateLabelTagTaggedImage, updateLabelTagLegend } from './productData/label-tags';
+import { addLabelTag, deleteLabelTag, labelArtworkKey, updateLabelTag, updateLabelTagTaggedImage, updateLabelTagLegend } from './productData/label-tags';
 import { SymbolsGraphics } from '../../types/products/symbols-graphics';
 import { recordAuditEvent } from '../../utils/auditLogV2';
 import {
@@ -527,7 +527,9 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			break;
 
 		case 'update_label_tags':
-			const updateLabelTagResult = updateLabelTag(input.data, input.tab, input.action);
+			const existingTag = product.label_tags.data.find((tag) => tag._id.equals(input.data.id));
+			if (!existingTag) return ResponseWrapper.notFound('Label tag not found.');
+			const updateLabelTagResult = updateLabelTag(input.data, input.tab, input.action, existingTag);
 			if (updateLabelTagResult.error) return updateLabelTagResult.error;
 
 			({ updateQuery, updatedData } = updateLabelTagResult);
@@ -577,6 +579,15 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		}
 
 		const writeFilter: Filter<Product> = { ...productTenantFilter, ...editableStatusFilter, ...productEditorFilter(context) };
+		if (input.action === 'update_label_tag_tagged_image') {
+			const tag = product.label_tags.data.find((item) => item._id.equals(input.data.id));
+			if (!tag) return ResponseWrapper.notFound('Label tag not found.');
+			const artwork = labelArtworkKey(tag);
+			if (!artwork || (input.data.artwork_key !== undefined && input.data.artwork_key !== artwork)) {
+				return ResponseWrapper.conflict('The label artwork changed. Reload before saving callouts.');
+			}
+			writeFilter['label_tags.data'] = { $elemMatch: { _id: tag._id, key: tag.key ?? null, image: tag.image ?? null } };
+		}
 		if (marksTabIncomplete) writeFilter.status = 'draft';
 		const changesComplianceStandard = input.action === 'add_compliance_standard' || input.action === 'update_compliance_standard';
 		if (changesComplianceStandard) {
@@ -631,6 +642,9 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 				return ResponseWrapper.conflict(product.status === 'in_review' ? JUST_RELEASED_MESSAGE : CONTENT_LOCKED_MESSAGE);
 			}
 			if (current?.status === 'in_review' && marksTabIncomplete) return ResponseWrapper.conflict(TAB_INCOMPLETE_WHILE_IN_REVIEW_MESSAGE);
+			if (input.action === 'update_label_tag_tagged_image') {
+				return ResponseWrapper.conflict('The label artwork changed. Reload before saving callouts.');
+			}
 		}
 		if (changesComplianceStandard && updateResult.matchedCount === 0) {
 			return ResponseWrapper.conflict('This standard has already been added to the product.');
