@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Kept workspace exports running when a file is deleted or replaced during the export, and listed deleted files in `export-notes.txt`.
 - Kept expired workspace exports from being marked as delivered or announced by email.
 - Rechecked workspace access before queuing an audit log export.
 - Removed unused logo uploads left behind when a new workspace is created.

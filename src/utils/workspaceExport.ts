@@ -282,11 +282,24 @@ const planArchives = async (job: ExportJobDocument): Promise<StepResult> => {
 	return { next: 'archive:0', archives, total: uploads.length, processed: 0, stage: 'uploads' };
 };
 
+const openUpload = async ({ key, etag }: UploadEntry): Promise<Readable | null> => {
+	try {
+		return await getUploadObjectStream(key, etag);
+	} catch (error) {
+		const current = (await listWorkspaceObjects(key, 'uploads')).find((object) => object.key === key);
+		if (!current) return null;
+		if (current.etag === etag) throw error;
+		return getUploadObjectStream(key, current.etag);
+	}
+};
+
 const buildArchive = async (job: ExportJobDocument, index: number): Promise<StepResult> => {
 	const state = job.workspaceExport!;
 	const archives = state.archives!;
 	const { s3Key, manifestKey, start } = archives[index];
 	const uploads = manifestKey ? await json(await getExportObjectStream(manifestKey)) as UploadEntry[] : [];
+
+	const warnings: string[] = [];
 
 	const archive = archiver('zip', { zlib: { level: 6 } });
 	const body = archive.pipe(new PassThrough());
@@ -303,13 +316,16 @@ const buildArchive = async (job: ExportJobDocument, index: number): Promise<Step
 	try {
 		if (index === 0) {
 			for (const part of state.parts) await add(await getExportObjectStream(part.key), part.path);
-			if (state.warnings?.length) await add(Buffer.from(`${state.warnings.join('\n')}\n`), 'export-notes.txt');
 		}
-		for (const [position, { key, path, etag }] of uploads.entries()) {
-			if (!key.startsWith(`uploads/${job.workspaceId}/`)) throw new Error('Invalid workspace upload');
-			await add(await getUploadObjectStream(key, etag), path, true);
+		for (const [position, upload] of uploads.entries()) {
+			if (!upload.key.startsWith(`uploads/${job.workspaceId}/`)) throw new Error('Invalid workspace upload');
+			const source = await openUpload(upload);
+			if (source) await add(source, upload.path, true);
+			else warnings.push(`${upload.path} was deleted while the export was running.`);
 			if ((position + 1) % PROGRESS_EVERY === 0) await updateProgress(job, 'uploads', start + position + 1, state.total);
 		}
+		const notes = [...(index === 0 ? state.warnings ?? [] : []), ...warnings];
+		if (notes.length) await add(Buffer.from(`${notes.join('\n')}\n`), 'export-notes.txt');
 		await archive.finalize();
 		await uploaded;
 	} catch (error) {
@@ -319,7 +335,7 @@ const buildArchive = async (job: ExportJobDocument, index: number): Promise<Step
 		throw error;
 	}
 	const last = index === archives.length - 1;
-	return { next: last ? 'deliver' : `archive:${index + 1}`, stage: last ? 'archive' : 'uploads', processed: start + uploads.length };
+	return { next: last ? 'deliver' : `archive:${index + 1}`, stage: last ? 'archive' : 'uploads', processed: start + uploads.length, warnings };
 };
 
 export const cleanWorkspaceExport = async (job: ExportJobDocument) => {
