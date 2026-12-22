@@ -22,7 +22,7 @@ import { getDb } from './db';
 import { sendEmail } from './email';
 import { generateTableExcelExport } from './exportExcel';
 import { getExportWorkspaceName } from './exportFormatting';
-import { buildExportExpiryDate, createQueuedExportJob, markExportJobCompleted, markExportJobFailed } from './exportJobs';
+import { createQueuedExportJob, markExportJobCompleted, markExportJobFailed } from './exportJobs';
 import { generateProductPDFExport, generateTablePDFExport, type ExportTable } from './exportPDF';
 import { enqueueExportJobMessage } from './exportQueue';
 import { logError, logInfo, logWarn } from './logger';
@@ -335,17 +335,17 @@ export const cleanWorkspaceExport = async (job: ExportJobDocument) => {
 const deliverArchive = async (job: ExportJobDocument) => {
 	if (!job.s3Key || !job.fileName) throw new Error('Missing workspace archive');
 	if (job.status !== 'completed') {
-		const completedAt = new Date();
 		const completed = await markExportJobCompleted({
 			jobId: job._id, workspaceId: job.workspaceId, s3Key: job.s3Key, fileName: job.fileName,
-			contentType: 'application/zip', completedAt, expiresAt: buildExportExpiryDate(completedAt),
+			contentType: 'application/zip',
 		});
 		if (!completed) return;
 		job = completed;
 	}
-	if (job.workspaceExport?.requestedBy === 'platform_admin') await markDelivered(job);
+	const downloadable = job.expiresAt.getTime() - Date.now() >= 1000;
+	if (downloadable && job.workspaceExport?.requestedBy === 'platform_admin') await markDelivered(job);
 	await cleanWorkspaceExport(job);
-	await notifyReady(job, job.expiresAt);
+	if (downloadable) await notifyReady(job, job.expiresAt);
 	await (await jobs()).updateOne({ _id: job._id }, { $unset: { 'workspaceExport.notificationPending': '', 'workspaceExport.leaseUntil': '' } });
 	logInfo('Workspace export completed', { jobId: job._id.toString() });
 };
