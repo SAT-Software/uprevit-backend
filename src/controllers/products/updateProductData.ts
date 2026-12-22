@@ -18,7 +18,7 @@ import { updateLanguagesInformation } from './productData/languages';
 import { AddStandardSymbolsGraphics, AddSymbolsGraphics, deleteSymbolsGraphics, UpdateSymbolsGraphics } from './productData/symbols-graphics';
 import { addProductData, deleteProductData, updateProductData } from './productData/product-data';
 import { addOperationalParameters, deleteOperationalParameters, updateOperationalParameters } from './productData/operational-parameters';
-import { addLabelTag, deleteLabelTag, labelArtworkKey, updateLabelTag, updateLabelTagTaggedImage, updateLabelTagLegend } from './productData/label-tags';
+import { addLabelTag, deleteLabelTag, labelArtworkId, updateLabelTag, updateLabelTagTaggedImage, updateLabelTagLegend } from './productData/label-tags';
 import { SymbolsGraphics } from '../../types/products/symbols-graphics';
 import { recordAuditEvent } from '../../utils/auditLogV2';
 import {
@@ -582,7 +582,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		if (input.action === 'update_label_tag_tagged_image') {
 			const tag = product.label_tags.data.find((item) => item._id.equals(input.data.id));
 			if (!tag) return ResponseWrapper.notFound('Label tag not found.');
-			const artwork = labelArtworkKey(tag);
+			const artwork = labelArtworkId(tag);
 			if (!artwork || (input.data.artwork_key !== undefined && input.data.artwork_key !== artwork)) {
 				return ResponseWrapper.conflict('The label artwork changed. Reload before saving callouts.');
 			}

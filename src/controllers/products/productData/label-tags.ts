@@ -54,8 +54,11 @@ export function addLabelTag(
 	}
 }
 
-export const labelArtworkKey = (tag: Pick<LabelTag, 'key' | 'image'>) =>
+const labelArtworkKey = (tag: Pick<LabelTag, 'key' | 'image'>) =>
 	toPersistedUploadKey(tag.key) || toPersistedUploadKey(tag.image) || '';
+
+export const labelArtworkId = (tag: Pick<LabelTag, 'key' | 'image'>) =>
+	labelArtworkKey(tag) || tag.image?.trim() || '';
 
 /**
  * @param {LabelTag} updatedLabelTag - The updated data for the label tag.
@@ -86,7 +89,7 @@ export function updateLabelTag(
 
 		const key = labelArtworkKey(updatedLabelTag);
 		const artworkChanged = (updatedLabelTag.key !== undefined || updatedLabelTag.image !== undefined)
-			&& key !== labelArtworkKey(existing);
+			&& labelArtworkId(updatedLabelTag) !== labelArtworkId(existing);
 		const updateQuery = {
 			$set: {
 				'label_tags.data.$[elem].name': updatedLabelTag.name,
