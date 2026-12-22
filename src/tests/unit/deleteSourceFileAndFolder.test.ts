@@ -7,7 +7,7 @@ process.env.UPLOADS_BUCKET = 'uploads-bucket';
 process.env.EXPORTS_BUCKET = 'exports-bucket';
 
 jest.mock('../../utils/db', () => ({
-	getDb: jest.fn(),
+	withTransaction: jest.fn(),
 }));
 
 jest.mock('../../utils/tenantContext', () => ({
@@ -35,6 +35,7 @@ const s3Storage = jest.requireMock('../../utils/s3-storage') as any;
 const { lambdaHandler } = require('../../controllers/sourceFiles/deleteSourceFileAndFolder');
 
 const workspaceId = new ObjectId();
+const userId = new ObjectId();
 
 const buildEvent = (id: string): APIGatewayProxyEvent => ({
 	httpMethod: 'DELETE',
@@ -53,17 +54,21 @@ const buildEvent = (id: string): APIGatewayProxyEvent => ({
 
 describe('deleteSourceFileAndFolder', () => {
 	let deleteMany: jest.Mock<() => Promise<unknown>>;
+	let insertMany: jest.Mock<(docs: unknown[]) => Promise<unknown>>;
 
 	const mockFile = (key: string) => {
 		const file = { _id: new ObjectId(), workspace_id: workspaceId, type: 'file', name: 'a.pdf', parentId: null, key };
 		deleteMany = jest.fn(async () => ({ deletedCount: 1 }));
-		dbModule.getDb.mockResolvedValue({
+		insertMany = jest.fn(async () => ({ insertedCount: 1 }));
+		const db = {
 			collection: jest.fn(() => ({
 				findOne: jest.fn(async () => file),
 				find: jest.fn(() => ({ toArray: jest.fn(async () => [file]) })),
+				insertMany,
 				deleteMany,
 			})),
-		});
+		};
+		dbModule.withTransaction.mockImplementation(async (fn: any) => fn(db, {}));
 		return file;
 	};
 
@@ -71,20 +76,22 @@ describe('deleteSourceFileAndFolder', () => {
 		jest.clearAllMocks();
 		tenantContext.requireTenantContext.mockResolvedValue({
 			ok: true,
-			context: { workspaceId },
+			context: { workspaceId, userId },
 			auth: { payload: { sub: 'user-sub' } },
 		});
 	});
 
-	it('deletes an object inside the workspace', async () => {
+	it('moves the record to recently deleted and keeps the stored object', async () => {
 		const key = `uploads/${workspaceId.toString()}/source-files/a.pdf`;
 		const file = mockFile(key);
 
 		const response = await lambdaHandler(buildEvent(file._id.toString()));
 
 		expect(response.statusCode).toBe(200);
-		expect(s3Storage.deleteObjectByKey).toHaveBeenCalledTimes(1);
-		expect(s3Storage.deleteObjectByKey).toHaveBeenCalledWith(key);
+		expect(s3Storage.deleteObjectByKey).not.toHaveBeenCalled();
+		expect(insertMany.mock.calls[0][0]).toEqual([
+			{ ...file, deletionId: file._id, deletedAt: expect.any(Date), deletedBy: userId },
+		]);
 		expect(deleteMany).toHaveBeenCalledTimes(1);
 	});
 

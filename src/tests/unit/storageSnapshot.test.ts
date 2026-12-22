@@ -90,6 +90,7 @@ describe('storage snapshots', () => {
 				if (name === 'billingAccounts') return { find: accountsFind };
 				if (name === 'usageEvents') return { find: eventsFind };
 				if (name === 'uploadGrants') return { find: () => ({ toArray: async () => [] }) };
+				if (name === 'deletedSourceFiles') return { find: () => ({ toArray: async () => [] }) };
 				if (name === 'workspaces') return { find: workspacesFind };
 				throw new Error(`Unexpected collection ${name}`);
 			},
@@ -118,8 +119,8 @@ describe('storage snapshots', () => {
 		});
 		expect(accountsFind).toHaveBeenCalledWith({ status: { $ne: 'cancelled' } });
 		expect(s3Storage.sumStoredUploadBytes).toHaveBeenCalledTimes(3);
-		expect(s3Storage.sumStoredUploadBytes).toHaveBeenCalledWith(activeWorkspaceId, expect.any(Function));
-		expect(s3Storage.sumStoredUploadBytes).toHaveBeenCalledWith(pausedWorkspaceId, expect.any(Function));
+		expect(s3Storage.sumStoredUploadBytes).toHaveBeenCalledWith(activeWorkspaceId, expect.any(Function), new Set());
+		expect(s3Storage.sumStoredUploadBytes).toHaveBeenCalledWith(pausedWorkspaceId, expect.any(Function), new Set());
 
 		expect(recordUsageSpy).toHaveBeenCalledWith(expect.objectContaining({
 			workspaceId: activeWorkspaceId,
@@ -193,6 +194,7 @@ describe('storage snapshots', () => {
 				}
 				if (name === 'usageEvents') return { find: () => ({ toArray: jest.fn(async () => []) }) };
 				if (name === 'uploadGrants') return { find: () => ({ toArray: async () => [] }) };
+				if (name === 'deletedSourceFiles') return { find: () => ({ toArray: async () => [] }) };
 				if (name === 'workspaces') {
 					return { find: () => ({ toArray: jest.fn(async () => [{ _id: failingWorkspaceId }, { _id: workingWorkspaceId }]) }) };
 				}

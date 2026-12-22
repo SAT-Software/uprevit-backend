@@ -11,4 +11,13 @@ export interface SourceFile {
     url?: string
     key?: string
     sizeBytes?: number
+    childRestoredAt?: Date
+}
+
+export const DELETED_SOURCE_FILES_COLLECTION = 'deletedSourceFiles'
+
+export interface DeletedSourceFile extends SourceFile {
+    deletionId: ObjectId
+    deletedAt: Date
+    deletedBy: ObjectId
 }
