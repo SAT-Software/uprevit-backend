@@ -219,14 +219,16 @@ export const headUploadObject = async (key: string) => {
 };
 
 /**
- * Sums the size of every stored version under a workspace's uploads prefix, including old versions of edited or deleted files.
+ * Sums the size of every stored version under a workspace's uploads prefix, including old versions of edited files.
  * @param {string | ObjectId} workspaceId Workspace id
  * @param {Function} onLatest Receives current objects for matching outstanding upload grants
+ * @param {Set<string>} excludedKeys Keys that do not count, such as recently deleted source files
  * @return {Promise<number>} Stored bytes
  */
 export const sumStoredUploadBytes = async (
 	workspaceId: string | ObjectId,
 	onLatest?: (key: string, sizeBytes: number, lastModified?: Date) => void,
+	excludedKeys = new Set<string>(),
 ): Promise<number> => {
 	let totalBytes = 0;
 	let keyMarker: string | undefined;
@@ -240,6 +242,7 @@ export const sumStoredUploadBytes = async (
 			VersionIdMarker: versionIdMarker,
 		}));
 		for (const version of page.Versions ?? []) {
+			if (version.Key && excludedKeys.has(version.Key)) continue;
 			totalBytes += version.Size ?? 0;
 			if (version.IsLatest && version.Key) onLatest?.(version.Key, version.Size ?? 0, version.LastModified);
 		}
@@ -362,15 +365,19 @@ export const getExportObjectStream = async (key: string): Promise<Readable> => {
 	return object.Body as Readable;
 };
 
-export const deleteExportObjects = async (keys: string[]): Promise<void> => {
+const deleteObjects = async (bucket: string, keys: string[]): Promise<void> => {
 	for (let index = 0; index < keys.length; index += 1000) {
 		const result = await client.send(new DeleteObjectsCommand({
-			Bucket: exportsBucket,
+			Bucket: bucket,
 			Delete: { Objects: keys.slice(index, index + 1000).map((Key) => ({ Key })), Quiet: true },
 		}));
-		if (result.Errors?.length) throw new Error("Could not remove all export files");
+		if (result.Errors?.length) throw new Error("Could not remove all files");
 	}
 };
+
+export const deleteExportObjects = async (keys: string[]): Promise<void> => deleteObjects(exportsBucket, keys);
+
+export const deleteUploadObjects = async (keys: string[]): Promise<void> => deleteObjects(uploadsBucket, keys);
 
 export const listWorkspaceObjects = async (prefix: string, bucket: "uploads" | "exports") => {
 	const objects: Array<{ key: string; size: number; etag?: string }> = [];

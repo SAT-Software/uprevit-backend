@@ -6,6 +6,7 @@ import {
 	type UsageEvent,
 } from '../../models/billing';
 import { getDb } from '../db';
+import { getDeletedSourceFileKeys } from '../deletedSourceFiles';
 import { logError } from '../logger';
 import { sumStoredUploadBytes } from '../s3-storage';
 import { resolveUsagePeriod } from './billingPeriod';
@@ -140,12 +141,13 @@ export const reportStoredStorageUsage = async (now = new Date()): Promise<Storag
 			).toArray();
 			const grantKeys = new Set(grants.map(({ key }) => key));
 			const coveredUploads: NonNullable<UsageEvent['coveredUploads']> = [];
+			const deletedKeys = await getDeletedSourceFileKeys(account.workspaceId);
 			const scanStart = Math.floor(now.getTime() / 1000) * 1000;
 			const storedBytes = await sumStoredUploadBytes(account.workspaceId, (key, sizeBytes, lastModified) => {
 				if (grantKeys.has(key) || (lastModified && lastModified.getTime() >= scanStart)) {
 					coveredUploads.push({ key, sizeBytes });
 				}
-			});
+			}, deletedKeys);
 			const event = await recordStorageSnapshot({
 				workspaceId: account.workspaceId,
 				account: account as BillingAccount & { _id: ObjectId },

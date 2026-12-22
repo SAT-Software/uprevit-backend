@@ -2357,18 +2357,31 @@ Resources:
     Properties:
       CodeUri: src/
       Handler: controllers/sourceFiles/deleteSourceFileAndFolder.lambdaHandler
-      Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:DeleteObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
       Events:
         DeleteSourceFileAndFolder:
           Type: Api
           Properties:
             Path: /source-files/{id}
             Method: delete
+    Metadata:
+      BuildMethod: makefile
+
+  DeletedSourceFilesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/sourceFiles/deletedSourceFiles.lambdaHandler
+      Events:
+        ListDeletedSourceFiles:
+          Type: Api
+          Properties:
+            Path: /source-files/deleted
+            Method: get
+        RestoreDeletedSourceFile:
+          Type: Api
+          Properties:
+            Path: /source-files/deleted/{id}/restore
+            Method: post
     Metadata:
       BuildMethod: makefile
 
@@ -2878,6 +2891,27 @@ Resources:
           Type: Schedule
           Properties:
             Schedule: cron(45 23 * * ? *)
+            Enabled: true
+    Metadata:
+      BuildMethod: makefile
+
+  PurgeDeletedSourceFilesScheduledFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/maintenance/purgeDeletedSourceFilesScheduled.lambdaHandler
+      Timeout: 900
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:DeleteObject
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*/source-files/*"
+      Events:
+        PurgeDeletedSourceFilesSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: cron(15 1 * * ? *)
             Enabled: true
     Metadata:
       BuildMethod: makefile

@@ -4,7 +4,7 @@ import { logError } from '../../utils/logger';
 import { requireTenantContext } from "../../utils/tenantContext";
 import { validateAllObjectIds, validateEnum, validateMissingFields } from "../../utils/validationUtils";
 import { getDb } from "../../utils/db";
-import { SourceFile } from "../../models/sourceFiles";
+import { DELETED_SOURCE_FILES_COLLECTION, type SourceFile } from "../../models/sourceFiles";
 import { ObjectId } from "mongodb";
 import { recordAuditEvent } from "../../utils/auditLogV2";
 import type { AuditLogV2Change } from "../../models/auditLogV2";
@@ -109,6 +109,9 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			return ResponseWrapper.conflict('This upload is already registered as a source file.');
 		}
 
+		if (input.type === 'file' && await db.collection(DELETED_SOURCE_FILES_COLLECTION).findOne({ workspace_id: workspaceId, key })) {
+			return ResponseWrapper.conflict('This upload was deleted. Restore it from Recently deleted.');
+		}
 
 		const newSourceFile: SourceFile = {
 			_id: new ObjectId(),

@@ -253,6 +253,8 @@ const summaryBuilders: Record<string, SummaryBuilder> = {
 		return `deleted workflow draft${number ? ` ${number}` : ''}${name ? ` "${name}"` : ''}`;
 	},
 	'source_files.file.deleted': ({ meta }) => `deleted file${pickText(meta, ['fileName', 'name']) ? ` "${pickText(meta, ['fileName', 'name'])}"` : ''}`,
+	'source_files.file.restored': ({ meta }) => `restored file "${pickText(meta, ['name'])}"`,
+	'source_files.folder.restored': ({ meta }) => `restored folder "${pickText(meta, ['name'])}"`,
 	'workspace.created': ({ meta }) => {
 		const name = pickText(meta, ['workspaceName', 'name']);
 		return `created workspace${name ? ` "${name}"` : ''}`;
