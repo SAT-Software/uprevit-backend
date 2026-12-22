@@ -2,7 +2,7 @@ import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import type { AuditAction, AuditEntityType, AuditLogExportFilters } from '../../models/auditLogV2';
 import { EXPORT_JOB_COLLECTION } from '../../models/exportJob';
 import { buildAuditLogQuery } from '../../utils/auditLogQuery';
-import { getWorkspaceById, isWorkspaceUsageFrozen } from '../../utils/billing/enforcement';
+import { getWorkspaceById, isWorkspaceAccessFrozen, isWorkspaceUsageFrozen } from '../../utils/billing/enforcement';
 import { getDb } from '../../utils/db';
 import { createQueuedExportJob } from '../../utils/exportJobs';
 import { enqueueExportJobMessage } from '../../utils/exportQueue';
@@ -55,7 +55,9 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		if (!built.ok) return built.response;
 
 		const workspace = await getWorkspaceById(context.workspaceId);
-		if (!workspace || isWorkspaceUsageFrozen(workspace)) return ResponseWrapper.forbidden('Workspace usage is frozen');
+		if (!workspace || isWorkspaceAccessFrozen(workspace) || isWorkspaceUsageFrozen(workspace)) {
+			return ResponseWrapper.forbidden('Audit log exports are currently blocked');
+		}
 
 		const job = await createQueuedExportJob({
 			target: 'audit_log',

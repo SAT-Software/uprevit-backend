@@ -342,9 +342,10 @@ const deliverArchive = async (job: ExportJobDocument) => {
 		if (!completed) return;
 		job = completed;
 	}
-	if (job.workspaceExport?.requestedBy === 'platform_admin') await markDelivered(job);
+	const downloadable = job.expiresAt.getTime() - Date.now() >= 1000;
+	if (downloadable && job.workspaceExport?.requestedBy === 'platform_admin') await markDelivered(job);
 	await cleanWorkspaceExport(job);
-	await notifyReady(job, job.expiresAt);
+	if (downloadable) await notifyReady(job, job.expiresAt);
 	await (await jobs()).updateOne({ _id: job._id }, { $unset: { 'workspaceExport.notificationPending': '', 'workspaceExport.leaseUntil': '' } });
 	logInfo('Workspace export completed', { jobId: job._id.toString() });
 };
