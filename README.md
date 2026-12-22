@@ -6,9 +6,9 @@ The main infrastructure entrypoint is `template.yaml`, and the application code 
 
 ## Current Release
 
-**0.13.0** adds former member erasure, workspace offboarding, workflow discussion replies and analytics filters. It also updates PDF and Excel exports, switches billing to monthly only and syncs Cognito login branding and emails during deployment.
+**0.14.0** adds full workspace exports and a workspace pause for linked subscriptions. It also bills storage by the files currently stored instead of monthly uploads, and makes audit log CSV exports free.
 
-See [CHANGELOG.md](./CHANGELOG.md) for the full release notes. Use it with the `0.13.0` UI release.
+See [CHANGELOG.md](./CHANGELOG.md) for the full release notes. Use it with the `0.14.0` UI release.
 
 ## Environment Variables
 
@@ -105,7 +105,14 @@ Recommended release flow:
 5. Create the release tag
 6. Merge `main` back into `develop`
 
-Keep release versions aligned with `../uprevit-ui`, and merge and verify the backend before the UI. For this release, use `release/0.13.0` and create the `v0.13.0` tag after production verification. After `main` deploys, fast-forward `demo` to the same `main` commit so both environments run the same SHA.
+Keep release versions aligned with `../uprevit-ui`, and merge and verify the backend before the UI. For this release, use `release/0.14.0` and create the `v0.14.0` tag after production verification. After `main` deploys, fast-forward `demo` to the same `main` commit so both environments run the same SHA.
+
+### 0.14.0 release steps
+
+1. Before deploying an environment with Chargebee settings, verify that its site has the `storage_gb_month` meter and that `CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY` is the per-person SSO price. Environments without Chargebee settings record storage readings but send nothing.
+2. Check that the exports bucket has the one-day expiration and one-day incomplete multipart upload rules.
+3. No migration is required. New indexes are created on first use, and the first storage reading runs at 23:45 UTC. Until then, storage usage counts every recorded upload.
+4. Optionally, review `npm --prefix src run clear:unsynced-upload-usage -- --dry-run` to clear the Chargebee status on old upload events. These events are no longer sent, even if the script is not run.
 
 ### 0.13.0 release steps
 

@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] - 2026-12-22
+
+### Added
+
+- Added full workspace exports. Admins, and platform admins during offboarding, can request reports, the audit log and uploaded files as ZIP downloads. Workspace exports are free and stay available for 24 hours after the request.
+- Added a workspace pause for workspaces with a linked subscription. The pause starts at the end of the billing month, keeps the workspace read-only and stops seat charges until an admin resumes it.
+- Added a daily storage reading for each workspace, an alarm for failed readings and `npm --prefix src run clear:unsynced-upload-usage`.
+
+### Updated
+
+- Changed storage billing and limits from the amount uploaded each month to the files currently stored. Chargebee now receives `storage_gb_month` instead of `uploads`.
+- Made audit log CSV exports free. They no longer count toward the export limit.
+- Documented the one-day cleanup rules for the exports bucket and the rule against deleting branches.
+- Bumped package and lockfile versions to `0.14.0`.
+
+### Fixed
+
+- Kept expired workspace exports from being marked as delivered or announced by email.
+- Rechecked workspace access before queuing an audit log export.
+- Removed unused logo uploads left behind when a new workspace is created.
+
 ## [0.13.0] - 2026-12-18
 
 ### Added
