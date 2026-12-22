@@ -15,6 +15,7 @@ import { getDb } from './db';
 import { recordCompletedExport } from './billing/usageRecording';
 
 const DEFAULT_EXPORT_FILE_TTL_HOURS = 24;
+const FREE_EXPORT_JOB_TARGETS: ExportJobTarget[] = ['audit_log', 'workspace'];
 const EXPORT_JOBS_PAGE_LIMIT = 10;
 const STALE_PROCESSING_EXPORT_MS = 2 * 60 * 60 * 1000;
 const TERMINAL_EXPORT_JOB_STATUSES: ExportJobStatus[] = ['completed', 'failed'];
@@ -234,7 +235,7 @@ export const markExportJobCompleted = async ({
 		{ returnDocument: 'after' },
 	);
 
-	if (completedJob && completedJob.target !== 'workspace') await recordCompletedExport({ workspaceId, jobId, occurredAt: now });
+	if (completedJob && !FREE_EXPORT_JOB_TARGETS.includes(completedJob.target)) await recordCompletedExport({ workspaceId, jobId, occurredAt: now });
 
 	return completedJob;
 };
@@ -242,7 +243,7 @@ export const markExportJobCompleted = async ({
 export const recordUsageForCompletedExportJob = async (jobId: ObjectId): Promise<void> => {
 	const collection = await getCollection();
 	const job = await collection.findOne({ _id: jobId, status: 'completed' }, { projection: { workspaceId: 1, completedAt: 1, target: 1 } });
-	if (job?.workspaceId && job.target !== 'workspace') {
+	if (job?.workspaceId && !FREE_EXPORT_JOB_TARGETS.includes(job.target)) {
 		await recordCompletedExport({ workspaceId: job.workspaceId, jobId, occurredAt: job.completedAt ?? new Date() });
 	}
 };
@@ -302,7 +303,7 @@ export const countActiveExportJobs = async ({
 	const collection = await getCollection();
 	return collection.countDocuments({
 		workspaceId,
-		target: { $ne: 'workspace' },
+		target: { $nin: FREE_EXPORT_JOB_TARGETS },
 		$or: [
 			{ status: 'queued' },
 			{ status: 'processing', startedAt: { $gte: new Date(Date.now() - STALE_PROCESSING_EXPORT_MS) } },
