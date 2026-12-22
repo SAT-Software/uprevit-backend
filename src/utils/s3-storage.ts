@@ -1,7 +1,9 @@
-import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
+import { CopyObjectCommand, DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, ListObjectVersionsCommand, PutObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
+import { Upload } from "@aws-sdk/lib-storage";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { ObjectId } from "mongodb";
 import crypto from "node:crypto";
+import type { Readable } from "node:stream";
 import { WORKFLOW_ATTACHMENT_MAX_BYTES } from "../models/workflowDiscussion";
 
 export type TenantUploadSigningOptions = {
@@ -216,6 +218,59 @@ export const headUploadObject = async (key: string) => {
 	}
 };
 
+/**
+ * Sums the size of every stored version under a workspace's uploads prefix, including old versions of edited or deleted files.
+ * @param {string | ObjectId} workspaceId Workspace id
+ * @param {Function} onLatest Receives current objects for matching outstanding upload grants
+ * @return {Promise<number>} Stored bytes
+ */
+export const sumStoredUploadBytes = async (
+	workspaceId: string | ObjectId,
+	onLatest?: (key: string, sizeBytes: number, lastModified?: Date) => void,
+): Promise<number> => {
+	let totalBytes = 0;
+	let keyMarker: string | undefined;
+	let versionIdMarker: string | undefined;
+
+	do {
+		const page = await client.send(new ListObjectVersionsCommand({
+			Bucket: uploadsBucket,
+			Prefix: `uploads/${workspaceId.toString()}/`,
+			KeyMarker: keyMarker,
+			VersionIdMarker: versionIdMarker,
+		}));
+		for (const version of page.Versions ?? []) {
+			totalBytes += version.Size ?? 0;
+			if (version.IsLatest && version.Key) onLatest?.(version.Key, version.Size ?? 0, version.LastModified);
+		}
+		keyMarker = page.IsTruncated ? page.NextKeyMarker : undefined;
+		versionIdMarker = page.IsTruncated ? page.NextVersionIdMarker : undefined;
+	} while (keyMarker);
+
+	return totalBytes;
+};
+
+/**
+ * Deletes the onboarding uploads left under a new account's pending prefix, such as replaced or unused logos.
+ * @param {string} pendingOwnerId Cognito sub that owned the pending uploads
+ * @return {Promise<void>}
+ */
+export const deletePendingUploads = async (pendingOwnerId: string): Promise<void> => {
+	let continuationToken: string | undefined;
+
+	do {
+		const page = await client.send(new ListObjectsV2Command({
+			Bucket: uploadsBucket,
+			Prefix: `uploads/pending/${pendingOwnerId}/`,
+			ContinuationToken: continuationToken,
+		}));
+		for (const object of page.Contents ?? []) {
+			if (object.Key) await deleteObjectByKey(object.Key);
+		}
+		continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+	} while (continuationToken);
+};
+
 export const readUploadObjectPrefix = async (key: string, length = 16): Promise<Uint8Array | null> => {
 	const object = await client.send(new GetObjectCommand({ Bucket: uploadsBucket, Key: key, Range: `bytes=0-${length - 1}` }));
 	return (await object.Body?.transformToByteArray()) ?? null;
@@ -295,6 +350,45 @@ export const uploadExportObjectByKey = async ({ key, body, contentType }: Upload
 			ContentType: contentType,
 		}),
 	);
+};
+
+export const streamExportObjectToKey = async ({ key, body, contentType }: { key: string; body: Readable; contentType: string }): Promise<void> => {
+	await new Upload({ client, params: { Bucket: exportsBucket, Key: key, Body: body, ContentType: contentType } }).done();
+};
+
+export const getExportObjectStream = async (key: string): Promise<Readable> => {
+	const object = await client.send(new GetObjectCommand({ Bucket: exportsBucket, Key: key }));
+	if (!object.Body) throw new Error("Export object has no body");
+	return object.Body as Readable;
+};
+
+export const deleteExportObjects = async (keys: string[]): Promise<void> => {
+	for (let index = 0; index < keys.length; index += 1000) {
+		const result = await client.send(new DeleteObjectsCommand({
+			Bucket: exportsBucket,
+			Delete: { Objects: keys.slice(index, index + 1000).map((Key) => ({ Key })), Quiet: true },
+		}));
+		if (result.Errors?.length) throw new Error("Could not remove all export files");
+	}
+};
+
+export const listWorkspaceObjects = async (prefix: string, bucket: "uploads" | "exports") => {
+	const objects: Array<{ key: string; size: number; etag?: string }> = [];
+	let token: string | undefined;
+	do {
+		const page = await client.send(new ListObjectsV2Command({ Bucket: bucket === "uploads" ? uploadsBucket : exportsBucket, Prefix: prefix, ContinuationToken: token }));
+		for (const item of page.Contents ?? []) {
+			if (item.Key && !item.Key.endsWith("/")) objects.push({ key: item.Key, size: item.Size ?? 0, etag: item.ETag });
+		}
+		token = page.IsTruncated ? page.NextContinuationToken : undefined;
+	} while (token);
+	return objects;
+};
+
+export const getUploadObjectStream = async (key: string, etag?: string): Promise<Readable> => {
+	const object = await client.send(new GetObjectCommand({ Bucket: uploadsBucket, Key: key, IfMatch: etag }));
+	if (!object.Body) throw new Error("Upload object has no body");
+	return object.Body as Readable;
 };
 
 const buildAttachmentDisposition = (fileName: string): string => {

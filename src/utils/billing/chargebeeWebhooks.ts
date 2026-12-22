@@ -166,7 +166,7 @@ export const resolveChargebeeSubscriptionForMirror = async (
 export const buildChargebeeMirrorUpdate = (
 	account: BillingAccount,
 	subscription: ChargebeeSubscription,
-	options: { invoicePastDue?: boolean } = {},
+	options: { invoicePastDue?: boolean; paused?: boolean } = {},
 ): Partial<BillingAccount> => {
 	const invoicePastDue = options.invoicePastDue ?? account.pastDue;
 	const limits = normalizeLimits(account);
@@ -174,9 +174,10 @@ export const buildChargebeeMirrorUpdate = (
 	const seatItemPriceIds = getChargebeeSeatAddonItemPriceIds();
 	const ssoItemPriceIds = getChargebeeSsoAddonItemPriceIds();
 	const planItem = items.find((item) => item.item_type === 'plan') ?? items[0];
-	const resolvedSeats = resolveSubscriptionSeatQuantity(items, seatItemPriceIds, limits.seats);
 	const approverSeatItemPriceIds = getChargebeeApproverSeatAddonItemPriceIds();
-	const resolvedApproverSeats = approverSeatItemPriceIds.length > 0
+	const keepSeats = Boolean(options.paused) && !hasAddon(items, [...seatItemPriceIds, ...approverSeatItemPriceIds]);
+	const resolvedSeats = keepSeats ? limits.seats : resolveSubscriptionSeatQuantity(items, seatItemPriceIds, limits.seats);
+	const resolvedApproverSeats = approverSeatItemPriceIds.length > 0 && !keepSeats
 		? findAddonQuantity(items, approverSeatItemPriceIds) ?? 0
 		: limits.approverSeats;
 	const ssoPresent = hasAddon(items, ssoItemPriceIds);
@@ -276,15 +277,51 @@ export const applyChargebeeSubscriptionMirror = async ({
 			if (current.chargebee.resourceVersion != null && subscription.resource_version == null) {
 				throw new Error('Missing Chargebee subscription version');
 			}
+		} else if (current.chargebee?.subscriptionId) {
+			const relink = await db.collection<Workspace>('workspaces').updateOne(
+				{ _id: current.workspaceId, workspacePause: { $exists: false }, deletionJobId: { $exists: false } },
+				{ $set: { contractUpdatedAt: new Date() } },
+				{ session },
+			);
+			if (!relink.matchedCount) throw new Error('Cannot relink a paused workspace or one being deleted');
 		}
+		await markWorkspacePauseStarted(db, session, current.workspaceId, subscription);
 		const update = buildChargebeeMirrorUpdate(current, subscription, {
 			invoicePastDue: resolveInvoicePastDue(current, invoices),
+			paused: await hasWorkspacePause(db, current.workspaceId, session),
 		});
 		if (invoices) update.pastDueCheckAt = resolveNextInvoiceDeadline(invoices, current.netTermDays);
 		await accounts.updateOne({ _id: current._id }, { $set: update }, { session });
 		await syncContractEndFromChargebee(db, session, current.workspaceId, subscription);
 		return { ...current, ...update };
 	});
+};
+
+export const hasWorkspacePause = async (db: Db, workspaceId: ObjectId, session?: ClientSession): Promise<boolean> =>
+	Boolean(await db.collection<Workspace>('workspaces').findOne(
+		{ _id: workspaceId, $or: [
+			{ 'workspacePause.status': { $in: ['paused', 'resuming'] } },
+			{ 'workspacePause.status': 'scheduled', 'workspacePause.startsAt': { $lte: new Date() } },
+		] },
+		{ projection: { _id: 1 }, session },
+	));
+
+const markWorkspacePauseStarted = async (
+	db: Db,
+	session: ClientSession,
+	workspaceId: ObjectId,
+	subscription: ChargebeeSubscription,
+): Promise<void> => {
+	const termStart = unixToDate(subscription.current_term_start);
+	if (!termStart || subscription.has_scheduled_changes) return;
+	const seatItemPriceIds = [...getChargebeeSeatAddonItemPriceIds(), ...getChargebeeApproverSeatAddonItemPriceIds()];
+	if (hasAddon(subscriptionItems(subscription), seatItemPriceIds)) return;
+	await db.collection<Workspace>('workspaces').updateOne({
+		_id: workspaceId,
+		'workspacePause.status': 'scheduled',
+		'workspacePause.subscriptionId': subscription.id,
+		'workspacePause.startsAt': { $lte: new Date(termStart.getTime() + 60_000) },
+	}, { $set: { 'workspacePause.status': 'paused', 'workspacePause.startedAt': termStart, 'workspacePause.updatedAt': new Date() } }, { session });
 };
 
 export const chargebeeContractEnd = (subscription: ChargebeeSubscription): Date | null | undefined => {
@@ -368,7 +405,9 @@ export const resolveLiveUsageLimits = async (
 
 	try {
 		const subscription = await retrieveChargebeeSubscription(subscriptionId);
-		const mirror = buildChargebeeMirrorUpdate(account, subscription);
+		const mirror = buildChargebeeMirrorUpdate(account, subscription, {
+			paused: await hasWorkspacePause(await getDb(), account.workspaceId),
+		});
 		if (!mirror.limits) return null;
 
 		return limitsToUsageLimits({

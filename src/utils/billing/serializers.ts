@@ -5,7 +5,8 @@ import { bytesToGb, resolveUsagePeriod } from './billingPeriod';
 import { limitsToUsageLimits, normalizeLimits } from './billingAccounts';
 import { resolveEffectiveLimits } from './effectiveLimits';
 import { buildLimitStatus } from './limitStatus';
-import { aggregateUsageForPeriod } from './usageRecording';
+import { isWorkspacePaused } from './enforcement';
+import { aggregateUsageForPeriod, getCurrentStorageUsage } from './usageRecording';
 
 export const serializeBillingAccount = (account: BillingAccount & { _id: ObjectId }) => {
 	const limits = normalizeLimits(account);
@@ -69,6 +70,18 @@ export const serializeWorkspaceBillingPreview = (account: BillingAccount | null)
 	};
 };
 
+export const serializeWorkspacePause = (workspace: Workspace) => {
+	const pause = workspace.workspacePause;
+	if (!pause) return null;
+	return {
+		status: isWorkspacePaused(workspace) ? (pause.status === 'resuming' ? 'resuming' : 'paused') : 'scheduled',
+		...(pause.status === 'scheduled' && !pause.confirmedAt && { pendingConfirmation: true }),
+		requestedAt: pause.requestedAt.toISOString(),
+		requestedBy: pause.requestedBy.kind,
+		startsAt: pause.startsAt.toISOString(),
+	};
+};
+
 export const serializeWorkspaceFreezes = (workspace: Workspace) => ({
 	usageFreeze: workspace.workspaceUsageFreeze
 		? {
@@ -83,6 +96,7 @@ export const serializeWorkspaceFreezes = (workspace: Workspace) => ({
 		}
 		: { enabled: false, updatedAt: null },
 	endedAt: workspace.endedAt ? workspace.endedAt.toISOString() : null,
+	pause: serializeWorkspacePause(workspace),
 });
 
 export const buildBillingSummary = async ({
@@ -93,11 +107,12 @@ export const buildBillingSummary = async ({
 	workspaceId: ObjectId;
 }) => {
 	const { periodStart, periodEnd, source } = resolveUsagePeriod(account);
-	const [limits, usage] = await Promise.all([
+	const [limits, usage, { storedBytes }] = await Promise.all([
 		resolveEffectiveLimits(account),
 		aggregateUsageForPeriod({ workspaceId, periodStart, periodEnd }),
+		getCurrentStorageUsage(workspaceId),
 	]);
-	const uploadGb = bytesToGb(usage.uploadBytes);
+	const uploadGb = bytesToGb(storedBytes);
 	const usageLimits = limitsToUsageLimits(limits);
 	const limitStatus = buildLimitStatus({
 		activeSeats: usage.activeSeats,
@@ -118,7 +133,7 @@ export const buildBillingSummary = async ({
 			activeSeats: usage.activeSeats,
 			seatClasses: usage.seatClasses,
 			exports: usage.exports,
-			uploadBytes: usage.uploadBytes,
+			uploadBytes: storedBytes,
 			uploadGb,
 		},
 		limits,

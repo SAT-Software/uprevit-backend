@@ -7,6 +7,7 @@ import {
 	EXPORT_JOB_STATUSES,
 	type ExportJobStatus,
 	type ExportJobTarget,
+	type WorkspaceExportState,
 } from '../models/exportJob';
 import type { AuditLogExportFilters } from '../models/auditLogV2';
 import type { PersistedReportExportRequest } from '../types/reports';
@@ -14,6 +15,7 @@ import { getDb } from './db';
 import { recordCompletedExport } from './billing/usageRecording';
 
 const DEFAULT_EXPORT_FILE_TTL_HOURS = 24;
+const FREE_EXPORT_JOB_TARGETS: ExportJobTarget[] = ['audit_log', 'workspace'];
 const EXPORT_JOBS_PAGE_LIMIT = 10;
 const STALE_PROCESSING_EXPORT_MS = 2 * 60 * 60 * 1000;
 const TERMINAL_EXPORT_JOB_STATUSES: ExportJobStatus[] = ['completed', 'failed'];
@@ -78,6 +80,7 @@ export const ensureExportJobIndexes = async () => {
 		collection.createIndex({ target: 1, targetId: 1, createdAt: -1 }),
 		collection.createIndex({ status: 1, createdAt: -1 }),
 		collection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+		collection.createIndex({ workspaceId: 1 }, { unique: true, partialFilterExpression: { activeWorkspaceExport: true } }),
 	]);
 
 	hasEnsuredExportJobIndexes = true;
@@ -96,6 +99,7 @@ export const createQueuedExportJob = async ({
 	format,
 	reportParams,
 	auditLogFilters,
+	workspaceExport,
 	expiresAt,
 }: {
 	target: ExportJobTarget;
@@ -106,6 +110,7 @@ export const createQueuedExportJob = async ({
 	format: ExportJobFormat;
 	reportParams?: PersistedReportExportRequest;
 	auditLogFilters?: AuditLogExportFilters;
+	workspaceExport?: WorkspaceExportState;
 	expiresAt?: Date;
 }): Promise<ExportJobDocument> => {
 	await ensureExportJobIndexes();
@@ -126,6 +131,7 @@ export const createQueuedExportJob = async ({
 		...(targetId ? { targetId } : {}),
 		...(reportParams ? { reportParams } : {}),
 		...(auditLogFilters ? { auditLogFilters } : {}),
+		...(workspaceExport ? { workspaceExport, activeWorkspaceExport: true as const } : {}),
 	};
 
 	const insertResult = await collection.insertOne(payload);
@@ -192,6 +198,7 @@ export const markExportJobCompleted = async ({
 	fileName,
 	contentType,
 	completedAt,
+	expiresAt,
 }: {
 	jobId: ObjectId;
 	workspaceId: ObjectId;
@@ -199,6 +206,7 @@ export const markExportJobCompleted = async ({
 	fileName: string;
 	contentType: string;
 	completedAt?: Date;
+	expiresAt?: Date;
 }): Promise<ExportJobDocument | null> => {
 	const collection = await getCollection();
 	const now = completedAt ?? new Date();
@@ -216,24 +224,26 @@ export const markExportJobCompleted = async ({
 				contentType,
 				completedAt: now,
 				updatedAt: now,
+				...(expiresAt ? { expiresAt } : {}),
 			},
 			$unset: {
 				failedAt: '',
 				errorMessage: '',
+				activeWorkspaceExport: '',
 			},
 		},
 		{ returnDocument: 'after' },
 	);
 
-	if (completedJob) await recordCompletedExport({ workspaceId, jobId, occurredAt: now });
+	if (completedJob && !FREE_EXPORT_JOB_TARGETS.includes(completedJob.target)) await recordCompletedExport({ workspaceId, jobId, occurredAt: now });
 
 	return completedJob;
 };
 
 export const recordUsageForCompletedExportJob = async (jobId: ObjectId): Promise<void> => {
 	const collection = await getCollection();
-	const job = await collection.findOne({ _id: jobId, status: 'completed' }, { projection: { workspaceId: 1, completedAt: 1 } });
-	if (job?.workspaceId) {
+	const job = await collection.findOne({ _id: jobId, status: 'completed' }, { projection: { workspaceId: 1, completedAt: 1, target: 1 } });
+	if (job?.workspaceId && !FREE_EXPORT_JOB_TARGETS.includes(job.target)) {
 		await recordCompletedExport({ workspaceId: job.workspaceId, jobId, occurredAt: job.completedAt ?? new Date() });
 	}
 };
@@ -242,10 +252,14 @@ export const markExportJobFailed = async ({
 	jobId,
 	errorMessage,
 	failedAt,
+	workspaceCursor,
+	staleBefore,
 }: {
 	jobId: ObjectId;
 	errorMessage: string;
 	failedAt?: Date;
+	workspaceCursor?: string;
+	staleBefore?: Date;
 }): Promise<ExportJobDocument | null> => {
 	const collection = await getCollection();
 	const now = failedAt ?? new Date();
@@ -254,6 +268,12 @@ export const markExportJobFailed = async ({
 		{
 			_id: jobId,
 			status: { $nin: TERMINAL_EXPORT_JOB_STATUSES },
+			...(workspaceCursor && {
+				target: 'workspace',
+				'workspaceExport.leaseUntil': { $exists: false },
+				$or: [{ 'workspaceExport.cursor': workspaceCursor }, { 'workspaceExport.pendingFrom': workspaceCursor }],
+			}),
+			...(staleBefore && { activeWorkspaceExport: true, updatedAt: { $lt: staleBefore } }),
 		},
 		{
 			$set: {
@@ -264,6 +284,7 @@ export const markExportJobFailed = async ({
 			},
 			$unset: {
 				completedAt: '',
+				activeWorkspaceExport: '',
 			},
 		},
 		{ returnDocument: 'after' },
@@ -282,6 +303,7 @@ export const countActiveExportJobs = async ({
 	const collection = await getCollection();
 	return collection.countDocuments({
 		workspaceId,
+		target: { $nin: FREE_EXPORT_JOB_TARGETS },
 		$or: [
 			{ status: 'queued' },
 			{ status: 'processing', startedAt: { $gte: new Date(Date.now() - STALE_PROCESSING_EXPORT_MS) } },

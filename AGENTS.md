@@ -1,5 +1,6 @@
 - Use npm, not Bun or npx.
 - Use Git Flow for branching.
+- Never delete any branch (local or remote), including merged ones: merge with `gh pr merge <n> --merge --match-head-commit <sha>` and never pass `--delete-branch`.
 - Frontend repo of this project is located at `../uprevit-ui`. If anything needs to be updated there, use this location and make the changes.
 - While creating files and folders, look at similar existing ones for naming and placement (e.g. handlers in `src/controllers/<domain>/`, shared helpers in `src/utils/`, one-off scripts in `src/scripts/`).
 - Keep Lambda handlers, API routes, environment variables, and IAM permissions aligned in `template.yaml`.

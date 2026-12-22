@@ -342,3 +342,22 @@ export async function generateProductPDFExport(productData: Product, workspaceNa
 		return null;
 	}
 }
+
+export type ExportTable = { title: string; headers: string[]; rows: Array<Array<string | number>> };
+
+/**
+ * Exports a simple titled table as a PDF.
+ * @param {ExportTable} table Title, column headers and rows
+ * @param {string} workspaceName Workspace name for the header
+ * @return {Promise<Buffer>} PDF buffer
+ */
+export async function generateTablePDFExport({ title, headers, rows }: ExportTable, workspaceName = "") {
+	const layout = await createPdfLayout(title, workspaceName, { hideFirstPageChromeTitle: true });
+	layout.titleBlock({ heading: title, meta: [`${rows.length} ${rows.length === 1 ? "record" : "records"}`] });
+	layout.table(
+		headers.map((label) => ({ label, weight: 1 / headers.length })),
+		rows.map((row) => row.map((value) => ({ text: String(value ?? "") }))),
+		{ emptyText: `No ${title.toLowerCase()}.` },
+	);
+	return layout.finish();
+}

@@ -1,5 +1,5 @@
 {
-	"version": "0.13.0",
+	"version": "0.14.0",
 	"scripts": {
 		"prepare:sam-env": "node ../scripts/prepare-sam-env.mjs",
 		"start:local": "npm run prepare:sam-env && sam local start-api -t ../template.yaml --env-vars ../.sam-local-env.json",
@@ -12,6 +12,7 @@
 		"backfill:billing-accounts": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/backfillBillingAccounts.ts",
 		"fix:billing-period-anchors": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/fixBillingPeriodAnchors.ts",
 		"requeue:chargebee-usage-sync": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/requeueChargebeeUsageSync.ts",
+		"clear:unsynced-upload-usage": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/clearUnsyncedUploadUsageEvents.ts",
 		"migrate:product-lifecycle": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/migrateProductLifecycle.ts",
 		"backfill:product-owners": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/backfillProductOwners.ts",
 		"migrate:workflow-release": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/migrateWorkflowRelease.ts",
@@ -37,9 +38,11 @@
 		"@aws-sdk/client-ssm": "^3.1189.0",
 		"@aws-sdk/cloudfront-signer": "^3.1185.0",
 		"@aws-sdk/lib-dynamodb": "^3.1189.0",
+		"@aws-sdk/lib-storage": "^3.1189.0",
 		"@aws-sdk/s3-presigned-post": "^3.1189.0",
 		"@aws-sdk/s3-request-presigner": "^3.1189.0",
 		"@pdf-lib/fontkit": "^1.1.1",
+		"archiver": "^7.0.1",
 		"aws-jwt-verify": "^5.2.1",
 		"esbuild": "^0.28.2",
 		"exceljs": "^4.4.0",
@@ -49,6 +52,7 @@
 	},
 	"devDependencies": {
 		"@jest/globals": "^30.5.2",
+		"@types/archiver": "^6.0.4",
 		"@types/aws-lambda": "^8.10.164",
 		"@types/jest": "^30.0.0",
 		"@types/node": "^24.19.2",

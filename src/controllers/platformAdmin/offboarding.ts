@@ -12,6 +12,7 @@ import { requirePlatformOperator } from '../../utils/platformAdminContext';
 import { recordPlatformAuditEvent } from '../../utils/platformAuditLog';
 import { ResponseWrapper } from '../../utils/responseWrapper';
 import { withTelemetry } from '../../utils/telemetry';
+import { getLatestWorkspaceExport, startWorkspaceExport, WorkspaceExportConflict } from '../../utils/workspaceExport';
 
 const reference = (value: unknown) => {
 	if (!value) return undefined;
@@ -52,6 +53,10 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent) =
 					workspaceName: workspace.workspaceName, endedAt: workspace.endedAt,
 					exportBy: end && new Date(end + 45 * DAY), deleteBy: end && new Date(end + 90 * DAY),
 					policy: policy ?? {}, locked: Boolean(workspace.deletionJobId),
+					contractEnded: Boolean(end && end <= Date.now()),
+					export: end && end <= Date.now() ? await getLatestWorkspaceExport(workspaceId, {
+						requestedBy: 'platform_admin', withDownloads: !workspace.deletionJobId,
+					}) : null,
 					requests: requests.map((job) => {
 						const member = members.find((user) => user._id.equals(job.memberId));
 						const unchanged = member?.status === 'inactive' && memberDigest(member) === job.target;
@@ -80,8 +85,17 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent) =
 			requireSafe(!earlyRequest || (end && end <= Date.now()), 'Contract has not ended');
 			const updated = await workspaces.updateOne({
 				_id: workspaceId, deletionJobId: { $exists: false }, 'offboarding.revision': policy?.revision ?? { $exists: false },
-			}, { $set: { offboarding: { hold, exportStatus, earlyRequest, revision: new ObjectId() } } });
+			}, { $set: { offboarding: {
+				hold, exportStatus, earlyRequest, revision: new ObjectId(),
+				...(exportStatus === 'requested' && policy?.exportJobId && { exportJobId: policy.exportJobId }),
+			} } });
 			requireSafe(updated.modifiedCount, 'Settings changed or deletion is in progress');
+		} else if (input?.action === 'export') {
+			requireSafe(end && end <= Date.now(), 'Contract has not ended');
+			requireSafe(!workspace.deletionJobId, 'Deletion is in progress');
+			await startWorkspaceExport({
+				workspaceId, requestedBySub: operator.cognitoSub, requestedBy: 'platform_admin', notifyEmail: operator.email,
+			});
 		} else if (input?.action === 'preview') {
 			const job: OffboardingJob = {
 				_id: new ObjectId(), workspaceId, target: workspaceDigest(workspace), status: 'preparing',
@@ -134,7 +148,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent) =
 		return ResponseWrapper.success({ data: { saved: true } });
 	} catch (error) {
 		if (error instanceof SyntaxError) return ResponseWrapper.badRequest('Invalid request');
-		if (error instanceof OffboardingConflict) return ResponseWrapper.conflict(error.message);
+		if (error instanceof OffboardingConflict || error instanceof WorkspaceExportConflict) return ResponseWrapper.conflict(error.message);
 		if ((error as { code?: number }).code === 11000) return ResponseWrapper.conflict('A deletion request already exists');
 		logError('Workspace offboarding failed', error);
 		return ResponseWrapper.internalServerError('Unable to process offboarding');

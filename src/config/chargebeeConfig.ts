@@ -10,7 +10,10 @@ const parseChargebeeItemPriceIds = (...sources: Array<string | undefined>): stri
 	return [...ids];
 };
 
-export const getChargebeeSite = (): string => process.env.CHARGEBEE_SITE?.trim() ?? '';
+export const getChargebeeSite = (): string => {
+	const site = process.env.CHARGEBEE_SITE?.trim() ?? '';
+	return site.replace(/^(?:https:\/\/)?([a-z0-9-]+)\.chargebee\.com\/?$/i, '$1');
+};
 
 export const getChargebeeApiKey = (): string => process.env.CHARGEBEE_API_KEY?.trim() ?? '';
 

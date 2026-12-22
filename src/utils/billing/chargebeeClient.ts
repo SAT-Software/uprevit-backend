@@ -15,6 +15,12 @@ type ChargebeeEntityResponse<T> = {
 
 const CHARGEBEE_REQUEST_TIMEOUT_MS = 10_000;
 
+export class ChargebeeRequestError extends Error {
+	constructor(message: string, readonly status: number) {
+		super(message);
+	}
+}
+
 const getBaseUrl = (): string => {
 	const site = getChargebeeSite();
 	if (!site) throw new Error('Chargebee is not configured');
@@ -41,11 +47,13 @@ const chargebeeRequest = async <T>({
 	path,
 	query,
 	body,
+	idempotencyKey,
 }: {
 	method: 'GET' | 'POST';
 	path: string;
 	query?: Record<string, string | number | boolean | undefined>;
 	body?: Record<string, string | number | boolean | undefined>;
+	idempotencyKey?: string;
 }): Promise<T> => {
 	if (!isChargebeeConfigured()) {
 		throw new Error('Chargebee is not configured');
@@ -65,6 +73,7 @@ const chargebeeRequest = async <T>({
 			Authorization: getAuthHeader(),
 			Accept: 'application/json',
 			...(body ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
+			...(idempotencyKey ? { 'chargebee-idempotency-key': idempotencyKey } : {}),
 		},
 		body: body ? encodeForm(body) : undefined,
 		signal: AbortSignal.timeout(CHARGEBEE_REQUEST_TIMEOUT_MS),
@@ -72,7 +81,7 @@ const chargebeeRequest = async <T>({
 
 	if (!response.ok) {
 		const text = await response.text().catch(() => '');
-		throw new Error(text || `Chargebee API request failed (${response.status})`);
+		throw new ChargebeeRequestError(text || `Chargebee API request failed (${response.status})`, response.status);
 	}
 
 	return response.json() as Promise<T>;
@@ -105,6 +114,8 @@ export type ChargebeeSubscription = {
 	next_billing_at?: number;
 	cancelled_at?: number;
 	due_invoices_count?: number;
+	has_scheduled_changes?: boolean;
+	coupons?: Array<{ coupon_id: string; apply_till?: number }>;
 	resource_version?: number;
 	subscription_items?: ChargebeeSubscriptionItem[];
 };
@@ -227,6 +238,152 @@ export const updateChargebeeSubscriptionOfflineBilling = async (
 			auto_collection: 'off',
 			invoice_immediately: false,
 		},
+	});
+
+	return result.subscription;
+};
+
+export type ChargebeeItemsUpdate = {
+	items: Array<{ itemPriceId: string; quantity?: number }>;
+	changeOption: 'immediately' | 'end_of_term';
+	couponIds?: string[];
+	prorate?: boolean;
+	forceTermReset?: boolean;
+};
+
+const buildItemsUpdateBody = ({ items, changeOption, couponIds, prorate, forceTermReset }: ChargebeeItemsUpdate) => {
+	const body: Record<string, string | number | boolean | undefined> = {
+		replace_items_list: true,
+		change_option: changeOption,
+		prorate,
+		force_term_reset: forceTermReset,
+		invoice_immediately: changeOption === 'immediately' && !forceTermReset ? false : undefined,
+	};
+	items.forEach((item, index) => {
+		body[`subscription_items[item_price_id][${index}]`] = item.itemPriceId;
+		body[`subscription_items[quantity][${index}]`] = item.quantity;
+	});
+	couponIds?.forEach((couponId, index) => {
+		body[`coupon_ids[${index}]`] = couponId;
+	});
+	return body;
+};
+
+export const updateChargebeeSubscriptionItems = async (
+	subscriptionId: string,
+	update: ChargebeeItemsUpdate,
+	idempotencyKey: string,
+): Promise<ChargebeeSubscription> => {
+	const result = await chargebeeRequest<ChargebeeEntityResponse<ChargebeeSubscription>>({
+		method: 'POST',
+		path: `/subscriptions/${encodeURIComponent(subscriptionId)}/update_for_items`,
+		body: buildItemsUpdateBody(update),
+		idempotencyKey,
+	});
+
+	return result.subscription;
+};
+
+export type ChargebeeUpdateEstimate = {
+	invoice_estimate?: { total?: number; amount_due?: number; currency_code?: string; line_items?: ChargebeeInvoiceLineItem[] };
+	credit_note_estimates?: Array<{ total?: number }>;
+	subscription_estimate?: { next_billing_at?: number };
+};
+
+export const estimateChargebeeSubscriptionItems = async (
+	subscriptionId: string,
+	update: ChargebeeItemsUpdate,
+): Promise<ChargebeeUpdateEstimate> => {
+	const result = await chargebeeRequest<{ estimate: ChargebeeUpdateEstimate }>({
+		method: 'POST',
+		path: '/estimates/update_subscription_for_items',
+		body: { 'subscription[id]': subscriptionId, ...buildItemsUpdateBody(update) },
+	});
+
+	return result.estimate;
+};
+
+export const changeChargebeeTermEnd = async (
+	subscriptionId: string,
+	termEndsAt: Date,
+	idempotencyKey: string,
+): Promise<ChargebeeSubscription> => {
+	const result = await chargebeeRequest<ChargebeeEntityResponse<ChargebeeSubscription>>({
+		method: 'POST',
+		path: `/subscriptions/${encodeURIComponent(subscriptionId)}/change_term_end`,
+		body: {
+			term_ends_at: Math.floor(termEndsAt.getTime() / 1000),
+			prorate: true,
+			invoice_immediately: true,
+		},
+		idempotencyKey,
+	});
+
+	return result.subscription;
+};
+
+export const closePendingChargebeeInvoices = async (subscriptionId: string): Promise<void> => {
+	const ids = new Set<string>();
+	let offset: string | undefined;
+	do {
+		const result: ChargebeeListResponse<ChargebeeInvoice> = await chargebeeRequest({
+			method: 'GET',
+			path: '/invoices',
+			query: { 'subscription_id[is]': subscriptionId, 'status[is]': 'pending', limit: 100, offset },
+		});
+		for (const { invoice } of result.list) ids.add(invoice.id);
+		offset = result.next_offset;
+	} while (offset);
+	for (const id of ids) {
+		await chargebeeRequest({ method: 'POST', path: `/invoices/${encodeURIComponent(id)}/close`, idempotencyKey: `close:${id}` });
+	}
+};
+
+type ChargebeeCoupon = {
+	id: string;
+	status: string;
+	duration_type: string;
+	apply_on: string;
+	discount_type: string;
+	discount_percentage?: number;
+	item_constraints?: Array<{ item_type: string; constraint: string; item_price_ids?: string[] }>;
+};
+
+export const retrieveChargebeeCoupon = async (couponId: string) => {
+	const result = await chargebeeRequest<{ coupon: ChargebeeCoupon }>({
+		method: 'GET',
+		path: `/coupons/${encodeURIComponent(couponId)}`,
+	});
+
+	const coupon = result.coupon;
+	const constraints = coupon.item_constraints?.filter((item) => item.constraint !== 'none') ?? [];
+	const percent = coupon.discount_percentage;
+	if (coupon.id !== couponId || coupon.duration_type !== 'forever' || coupon.apply_on !== 'each_specified_item'
+		|| coupon.discount_type !== 'percentage' || typeof percent !== 'number' || !(percent > 0)
+		|| !constraints.length || constraints.some((item) => item.item_type !== 'addon'
+			|| item.constraint !== 'specific' || !item.item_price_ids?.length)) return null;
+	const priceIds = constraints.flatMap((item) => item.item_price_ids ?? []);
+	return {
+		id: coupon.id, status: coupon.status,
+		discounts: Object.fromEntries(priceIds.map((id) => [id, percent])),
+	};
+};
+
+export const retrieveChargebeeSubscriptionWithScheduledChanges = async (
+	subscriptionId: string,
+): Promise<ChargebeeSubscription> => {
+	const result = await chargebeeRequest<ChargebeeEntityResponse<ChargebeeSubscription>>({
+		method: 'GET',
+		path: `/subscriptions/${encodeURIComponent(subscriptionId)}/retrieve_with_scheduled_changes`,
+	});
+
+	return result.subscription;
+};
+
+export const removeChargebeeScheduledChanges = async (subscriptionId: string): Promise<ChargebeeSubscription> => {
+	const result = await chargebeeRequest<ChargebeeEntityResponse<ChargebeeSubscription>>({
+		method: 'POST',
+		path: `/subscriptions/${encodeURIComponent(subscriptionId)}/remove_scheduled_changes`,
 	});
 
 	return result.subscription;

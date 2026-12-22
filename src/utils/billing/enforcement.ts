@@ -7,7 +7,7 @@ import { resolveEffectiveLimits } from './effectiveLimits';
 import { bytesToGb, gbToBytes, resolveUsagePeriod } from './billingPeriod';
 import { countActiveExportJobs } from '../exportJobs';
 import { logError } from '../logger';
-import { aggregateUsageForPeriod, countActiveSeatsByClass, type SeatClass } from './usageRecording';
+import { aggregateUsageForPeriod, countActiveSeatsByClass, getCurrentStorageUsage, type SeatClass } from './usageRecording';
 
 export const MAX_INVITES_PER_DAY = 100;
 
@@ -66,8 +66,18 @@ export type MetricLimitCheck = {
 export const isContractEnded = (workspace: Workspace): boolean =>
 	Boolean(workspace.endedAt && workspace.endedAt.getTime() <= Date.now());
 
+export const isWorkspacePaused = (workspace: Workspace, now = Date.now()): boolean => {
+	const pause = workspace.workspacePause;
+	return Boolean(pause && (pause.status !== 'scheduled' || pause.startsAt.getTime() <= now));
+};
+
 export const isWorkspaceAccessFrozen = (workspace: Workspace): boolean =>
-	isContractEnded(workspace) || Boolean(workspace.workspaceAccessFreeze?.enabled);
+	isContractEnded(workspace) || Boolean(workspace.workspaceAccessFreeze?.enabled) || isWorkspacePaused(workspace);
+
+const accessBlockedReason = (workspace: Workspace): string =>
+	!isContractEnded(workspace) && !workspace.workspaceAccessFreeze?.enabled && isWorkspacePaused(workspace)
+		? 'Workspace is paused'
+		: 'Workspace access is frozen';
 
 export const isWorkspaceUsageFrozen = (workspace: Workspace): boolean =>
 	Boolean(workspace.workspaceUsageFreeze?.enabled);
@@ -80,13 +90,15 @@ export const getWorkspaceById = async (workspaceId: ObjectId): Promise<Workspace
 export const assertWorkspaceAccessAllowed = async (
 	workspaceId: ObjectId,
 	allowAccessFrozen = false,
-): Promise<{ allowed: true } | { allowed: false; reason: string }> => {
+	readOnly = false,
+): Promise<{ allowed: true; paused?: boolean } | { allowed: false; reason: string }> => {
 	const workspace = await getWorkspaceById(workspaceId);
 	if (!workspace) return { allowed: false, reason: 'Workspace not found' };
-	if (isContractEnded(workspace) || (!allowAccessFrozen && isWorkspaceAccessFrozen(workspace))) {
-		return { allowed: false, reason: 'Workspace access is frozen' };
+	const readOnlyWhilePaused = readOnly && !workspace.workspaceAccessFreeze?.enabled && isWorkspacePaused(workspace);
+	if (isContractEnded(workspace) || (!allowAccessFrozen && !readOnlyWhilePaused && isWorkspaceAccessFrozen(workspace))) {
+		return { allowed: false, reason: accessBlockedReason(workspace) };
 	}
-	return { allowed: true };
+	return readOnlyWhilePaused ? { allowed: true, paused: true } : { allowed: true };
 };
 
 export const assertUsageActionAllowed = async (
@@ -98,7 +110,7 @@ export const assertUsageActionAllowed = async (
 	const workspace = await getWorkspaceById(workspaceId);
 	if (!workspace) return { allowed: false, reason: 'Workspace not found' };
 	if (isWorkspaceAccessFrozen(workspace)) {
-		return { allowed: false, reason: 'Workspace access is frozen' };
+		return { allowed: false, reason: accessBlockedReason(workspace) };
 	}
 	if (isWorkspaceUsageFrozen(workspace)) {
 		return { allowed: false, reason: 'Workspace usage is frozen' };
@@ -143,18 +155,22 @@ export const checkMetricLimit = async (
 	}
 
 	const limits = normalizeLimits(account);
-	const { periodStart, periodEnd } = resolveUsagePeriod(account);
-	const usage = await aggregateUsageForPeriod({ workspaceId, periodStart, periodEnd });
 
 	let used = 0;
 	let limit = 0;
 
 	if (metric === 'completed_export') {
+		const { periodStart, periodEnd } = resolveUsagePeriod(account);
+		const usage = await aggregateUsageForPeriod({ workspaceId, periodStart, periodEnd });
 		const pendingExports = await countActiveExportJobs({ workspaceId, periodStart, periodEnd });
 		used = usage.exports + pendingExports;
 		limit = limits.exports;
 	} else {
-		used = usage.uploadBytes + await sumPendingUploadGrantBytes(workspaceId, committingUploadKeys);
+		const { storedBytes, coveredUploads } = await getCurrentStorageUsage(workspaceId);
+		const excludedKeys = [...committingUploadKeys, ...coveredUploads.keys()];
+		used = storedBytes + await sumPendingUploadGrantBytes(workspaceId, excludedKeys);
+		const alreadyStored = committingUploadKeys.reduce((total, key) => total + (coveredUploads.get(key) ?? 0), 0);
+		additionalQuantity = Math.max(0, additionalQuantity - alreadyStored);
 		limit = gbToBytes(limits.uploadGb);
 	}
 
@@ -186,9 +202,6 @@ export const checkMetricLimit = async (
 	}
 
 	if (overage) {
-		const label = metric === 'completed_export'
-			? 'export'
-			: 'upload';
 		return {
 			allowed: false,
 			limitsEnabled: true,
@@ -197,7 +210,9 @@ export const checkMetricLimit = async (
 			used,
 			limit,
 			metric,
-			reason: `${label} limit reached for this billing period`,
+			reason: metric === 'completed_export'
+				? 'export limit reached for this billing period'
+				: 'storage limit reached for this workspace',
 		};
 	}
 
@@ -240,7 +255,7 @@ export const assertSeatActivationAllowed = async (
 	const workspace = await getWorkspaceById(workspaceId);
 	if (!workspace) return { allowed: false, reason: 'Workspace not found' };
 	if (isWorkspaceAccessFrozen(workspace)) {
-		return { allowed: false, reason: 'Workspace access is frozen' };
+		return { allowed: false, reason: accessBlockedReason(workspace) };
 	}
 	if (isWorkspaceUsageFrozen(workspace)) {
 		return { allowed: false, reason: 'Workspace usage is frozen' };

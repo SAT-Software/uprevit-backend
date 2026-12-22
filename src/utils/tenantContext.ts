@@ -14,6 +14,7 @@ export type TenantContext = {
 	cognitoGroups: string[];
 	userType: User['userType'];
 	isManager: boolean;
+	paused?: boolean;
 };
 
 export type TenantContextResult =
@@ -47,6 +48,13 @@ export type RequireTenantContextOptions = {
 	requireEditor?: boolean;
 };
 
+const READ_ONLY_POSTS = new Set(['/workflows/query', '/reports/query', '/notifications/read']);
+
+const isReadOnlyRequest = (event: APIGatewayProxyEvent): boolean =>
+	event.httpMethod === 'GET'
+		? Boolean(event.resource) && !event.resource.includes('{proxy+}') && !event.resource.endsWith('/download')
+		: event.httpMethod === 'POST' && READ_ONLY_POSTS.has(event.resource);
+
 export const requireTenantContext = async (
 	event: APIGatewayProxyEvent,
 	options: RequireTenantContextOptions = {},
@@ -74,7 +82,11 @@ export const requireTenantContext = async (
 		return { ok: false, response: ResponseWrapper.forbidden(READ_ONLY_MESSAGE) };
 	}
 
-	const accessCheck = await assertWorkspaceAccessAllowed(userContext.workspaceId, options.allowAccessFrozen);
+	const accessCheck = await assertWorkspaceAccessAllowed(
+		userContext.workspaceId,
+		options.allowAccessFrozen,
+		isReadOnlyRequest(event),
+	);
 	if (!accessCheck.allowed) {
 		return { ok: false, response: ResponseWrapper.forbidden(accessCheck.reason) };
 	}
@@ -88,6 +100,7 @@ export const requireTenantContext = async (
 			cognitoGroups: parseMemberGroups(auth.payload['cognito:groups'], userContext.userType),
 			userType: userContext.userType,
 			isManager: userContext.isManager,
+			...(accessCheck.paused ? { paused: true } : {}),
 		},
 		auth,
 	};

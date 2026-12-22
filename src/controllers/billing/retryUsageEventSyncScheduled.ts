@@ -3,6 +3,7 @@ import { logError } from '../../utils/logger';
 import { processScheduledUsageEventRetries } from '../../utils/billing/usageEventChargebeeSync';
 import { ensureUsageEventIndexes } from '../../utils/billing/usageRecording';
 import { refreshElapsedPastDueChecks } from '../../utils/billing/chargebeeWebhooks';
+import { reconcileWorkspacePauses } from '../../utils/billing/pause';
 import { withTelemetry } from '../../utils/telemetry';
 
 const { BETTER_STACK_HEARTBEAT_URL } = process.env;
@@ -25,7 +26,7 @@ const sendHeartbeat = async (succeeded: boolean): Promise<void> => {
 
 /**
  * Scheduled job that retries failed Chargebee usage event syncs
- * and refreshes past due once an invoice deadline elapses.
+ * refreshes past due once an invoice deadline elapses, and reconciles workspace pauses.
  * @param {ScheduledEvent} _event EventBridge scheduled event
  * @return {Promise<void>}
  */
@@ -37,12 +38,15 @@ export const lambdaHandler = withTelemetry(async (_event: ScheduledEvent): Promi
 			logError('Scheduled past due refresh failed', error);
 			return 0;
 		});
+		const pauses = await reconcileWorkspacePauses();
 		console.log(JSON.stringify({
 			message: 'Chargebee usage event retry job completed',
 			...result,
 			pastDueRefreshed,
+			pausesReconciled: pauses.reconciled,
+			pausesFailed: pauses.failed,
 		}));
-		await sendHeartbeat(true);
+		await sendHeartbeat(pauses.failed === 0);
 	} catch (error) {
 		logError('Scheduled Chargebee usage event retry failed', error);
 		await sendHeartbeat(false);
