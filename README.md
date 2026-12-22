@@ -6,9 +6,9 @@ The main infrastructure entrypoint is `template.yaml`, and the application code 
 
 ## Current Release
 
-**0.14.0** adds full workspace exports and a workspace pause for linked subscriptions. It also bills storage by the files currently stored instead of monthly uploads, and makes audit log CSV exports free.
+**0.15.0** lets workspaces restore deleted source files for 30 days. It also keeps product images whose file name does not match their format, clears old callouts when label artwork changes, and protects source files linked to product versions that are in review, released or obsolete.
 
-See [CHANGELOG.md](./CHANGELOG.md) for the full release notes. Use it with the `0.14.0` UI release.
+See [CHANGELOG.md](./CHANGELOG.md) for the full release notes. Use it with the `0.15.0` UI release.
 
 ## Environment Variables
 
@@ -105,7 +105,14 @@ Recommended release flow:
 5. Create the release tag
 6. Merge `main` back into `develop`
 
-Keep release versions aligned with `../uprevit-ui`, and merge and verify the backend before the UI. For this release, use `release/0.14.0` and create the `v0.14.0` tag after production verification. After `main` deploys, fast-forward `demo` to the same `main` commit so both environments run the same SHA.
+Keep release versions aligned with `../uprevit-ui`, and merge and verify the backend before the UI. For this release, use `release/0.15.0` and create the `v0.15.0` tag after production verification. After `main` deploys, fast-forward `demo` to the same `main` commit so both environments run the same SHA.
+
+### 0.15.0 release steps
+
+1. Before deploying to production, run the read-only check with that environment's `MONGODB_URI` and `DB_NAME`: `npm --prefix src run check:source-file-keys`. Continue only if `duplicateKeys` is 0, because the core index step needs unique keys. Files counted under `foreignPrefix`, `outsideSourceFilesPrefix` or `urlOnly` are not changed by this release, but the daily job never removes them once they are deleted.
+2. After the backend deploys to an environment and before its UI, run `npm --prefix src run ensure:core-indexes -- --dry-run`, check the output, run it without `--dry-run`, then run the dry run again and expect 0 missing indexes.
+3. No data migration is required. The daily removal job runs at 01:15 UTC and has nothing to remove until 31 days after the first deletion.
+4. If you roll the backend back, deleted source files stay hidden but count toward storage and appear in workspace exports again until this release is redeployed.
 
 ### 0.14.0 release steps
 
