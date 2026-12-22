@@ -8,6 +8,7 @@ import { DELETED_SOURCE_FILES_COLLECTION } from '../models/sourceFiles';
 import { requireSafe } from './offboarding';
 import { readSecureParameter } from './ssm';
 import { toPersistedUploadKey } from './s3-storage';
+import { assetReferences } from './assetReferences';
 
 const s3 = new S3Client({});
 const cognito = new CognitoIdentityProviderClient({});
@@ -28,31 +29,6 @@ const versions = async (Bucket: string, Prefix: string, exact: boolean) => {
 		VersionIdMarker = page.NextVersionIdMarker;
 	} while (KeyMarker);
 	return entries;
-};
-
-export const assetReferences = async (db: Db, workspaceId: ObjectId, excludedMember?: ObjectId) => {
-	const keys = new Set<string>();
-	const sources = [
-		db.collection('workspaces').find({ _id: workspaceId }, { projection: { logo: 1 } }),
-		db.collection('users').find({ workspaceId, ...(excludedMember && { _id: { $ne: excludedMember } }) }, { projection: { profileAvatar: 1 } }),
-		...['projects', 'departments', 'sourceFiles'].map((name) =>
-			db.collection(name).find({ workspace_id: workspaceId }, { projection: { image: 1, key: 1 } })),
-		db.collection('products').find({ workspace_id: workspaceId }, {
-			projection: { label_components: 1, symbols_graphics: 1, label_tags: 1 },
-		}),
-	];
-	const visit = (value: unknown) => {
-		if (typeof value === 'string' && value.includes('uploads/')) {
-			const key = toPersistedUploadKey(value);
-			if (key) keys.add(key);
-		} else if (value && typeof value === 'object' && !(value instanceof ObjectId)) {
-			for (const child of Object.values(value)) visit(child);
-		}
-	};
-	for (const source of sources) {
-		for await (const row of source) visit(row);
-	}
-	return keys;
 };
 
 export const storedFiles = async (db: Db, job: OffboardingJob, members: Member[]) => {

@@ -1,6 +1,9 @@
 import { ObjectId } from 'mongodb';
+import { AUDIT_LOG_V2_COLLECTION } from '../../models/auditLogV2';
 import { USAGE_EVENTS_COLLECTION } from '../../models/billing';
 import type { UsageEvent } from '../../models/billing';
+import { DELETED_SOURCE_FILES_COLLECTION } from '../../models/sourceFiles';
+import { assetReferences } from '../assetReferences';
 import { getDb } from '../db';
 import { deleteObjectByKey, headUploadObject, isTenantUploadKeyAllowed, readUploadObjectPrefix } from '../s3-storage';
 import { MAGIC_BYTES } from '../supportAttachments';
@@ -180,16 +183,21 @@ export const recordUploadCommitsFromPayload = async (
 const RECONCILE_GRACE_MS = 5 * 60 * 1000;
 const RECONCILE_BATCH_SIZE = 200;
 
-const hasDeclaredImageSignature = async (key: string, contentType: string): Promise<boolean> => {
-	const matches = MAGIC_BYTES[contentType as keyof typeof MAGIC_BYTES];
-	if (!matches) return true;
+const canRemoveInvalidImage = async (workspaceId: ObjectId, key: string, contentType: string): Promise<boolean> => {
+	if (!Object.hasOwn(MAGIC_BYTES, contentType)) return false;
 	const bytes = await readUploadObjectPrefix(key);
-	return Boolean(bytes && matches(bytes));
+	if (!bytes) throw new Error('Could not read upload signature');
+	if (Object.values(MAGIC_BYTES).some((matches) => matches(bytes))) return false;
+
+	const db = await getDb();
+	if (await db.collection(DELETED_SOURCE_FILES_COLLECTION).findOne({ workspace_id: workspaceId, key }, { projection: { _id: 1 } })) return false;
+	if (await db.collection(AUDIT_LOG_V2_COLLECTION).findOne({ workspaceId, 'actor.profileAvatar': key }, { projection: { _id: 1 } })) return false;
+	return !(await assetReferences(db, workspaceId)).has(key);
 };
 
 /**
- * Checks every upload once its presigned URL has expired: images whose bytes do not match their
- * declared type are deleted, and uploads no record has metered yet are metered from the stored
+ * Checks every upload once its presigned URL has expired: unreferenced images with unsupported
+ * signatures are deleted, and uploads no record has metered yet are metered from the stored
  * size and upload time, so bytes count toward usage even when nothing references the key.
  * @param {Date} now Current time
  * @return {Promise<{processed: number, metered: number, removed: number}>} Run counts
@@ -205,7 +213,7 @@ export const reconcileExpiredUploadGrants = async (now = new Date()) => {
 	for (const grant of expired) {
 		try {
 			const head = await headUploadObject(grant.key);
-			if (head && !(await hasDeclaredImageSignature(grant.key, grant.contentType))) {
+			if (head && await canRemoveInvalidImage(grant.workspaceId, grant.key, grant.contentType)) {
 				await deleteObjectByKey(grant.key);
 				counts.removed += 1;
 			} else if (head?.sizeBytes && !grant.metered) {

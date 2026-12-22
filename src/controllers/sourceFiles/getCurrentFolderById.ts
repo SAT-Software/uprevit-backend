@@ -76,7 +76,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		const linkedProduct = linkedFolder.product_id
 			? await db.collection<Product>('products').findOne(
 				tenantObjectIdFilter(linkedFolder.product_id.toString(), context.workspaceId),
-				{ projection: { _id: 1, product_name: 1 } },
+				{ projection: { _id: 1, product_name: 1, status: 1 } },
 			)
 			: null;
 

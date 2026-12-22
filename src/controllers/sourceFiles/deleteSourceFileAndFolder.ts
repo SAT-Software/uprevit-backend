@@ -9,6 +9,7 @@ import { DELETED_SOURCE_FILES_COLLECTION, type DeletedSourceFile, type SourceFil
 import { recordAuditEvent } from "../../utils/auditLogV2";
 import type { AuditLogV2Change } from "../../models/auditLogV2";
 import { resolveWorkspaceProductName } from "../../utils/sourceFilesAudit";
+import { protectedSourceProducts } from '../../utils/sourceFileProtection';
 import { withTelemetry } from '../../utils/telemetry';
 
 /**
@@ -72,6 +73,24 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 				: [deletionId];
 			const itemsFilter = { _id: { $in: idsToDelete }, workspace_id: context.workspaceId };
 			const items = await sourceFilesCollection.find(itemsFilter, { session }).toArray();
+			const folders = items.filter((item) => item.type === 'folder');
+			const visited = new Set<string>();
+			let parentId = fileOrFolder.parentId;
+			while (parentId && !visited.has(parentId.toString())) {
+				visited.add(parentId.toString());
+				const parent = await sourceFilesCollection.findOne(
+					{ _id: parentId, workspace_id: context.workspaceId, type: 'folder' },
+					{ session, projection: { parentId: 1, product_id: 1 } },
+				);
+				if (!parent) break;
+				folders.push(parent);
+				parentId = parent.parentId;
+			}
+			const products = await protectedSourceProducts(db, context.workspaceId, folders, session);
+			if (products.length) {
+				const names = products.map((product) => `"${product.product_name}"`).join(', ');
+				return ResponseWrapper.conflict(`Cannot delete this item. Its folder is linked to a protected product version: ${names}. Unlink the folder first.`);
+			}
 
 			await db.collection<DeletedSourceFile>(DELETED_SOURCE_FILES_COLLECTION).insertMany(
 				items.map((item) => ({ ...item, deletionId, deletedAt, deletedBy: context.userId })),
@@ -142,6 +161,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			return true;
 		});
 		if (!deleted) return ResponseWrapper.notFound('File or folder not found.');
+		if (deleted !== true) return deleted;
 
 		return ResponseWrapper.success({
 			message: 'Source file or folder and its contents deleted successfully.',
