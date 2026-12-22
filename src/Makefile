@@ -7,6 +7,7 @@ build-%:
 
 build-HealthFunction: ENTRY := controllers/health/getHealth.ts
 build-EnforceLogRetentionScheduledFunction: ENTRY := controllers/maintenance/enforceLogRetentionScheduled.ts
+build-PurgeDeletedSourceFilesScheduledFunction: ENTRY := controllers/maintenance/purgeDeletedSourceFilesScheduled.ts
 build-ContactSubmitFunction: ENTRY := controllers/contact/submitContact.ts
 build-NewsletterSubscribeFunction: ENTRY := controllers/newsletter/subscribeNewsletter.ts
 build-NewsletterConfirmFunction: ENTRY := controllers/newsletter/confirmNewsletter.ts
@@ -99,6 +100,7 @@ build-GetAllSourceFilesFoldersFunction: ENTRY := controllers/sourceFiles/getAllS
 build-GetSourceFilesByParentFunction: ENTRY := controllers/sourceFiles/getSourceFilesByParent.ts
 build-GetCurrentFolderByIdFunction: ENTRY := controllers/sourceFiles/getCurrentFolderById.ts
 build-DeleteSourceFileFunction: ENTRY := controllers/sourceFiles/deleteSourceFileAndFolder.ts
+build-DeletedSourceFilesFunction: ENTRY := controllers/sourceFiles/deletedSourceFiles.ts
 build-UpdateSourceFilesFolderFunction: ENTRY := controllers/sourceFiles/updateSourceFilesFolder.ts
 build-ReportsQueryFunction: ENTRY := controllers/reports/reportsQuery.ts
 build-EnqueueReportExportFunction: ENTRY := controllers/reports/enqueueReportExport.ts

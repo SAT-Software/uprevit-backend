@@ -19,6 +19,7 @@ import type { SourceFile } from '../models/sourceFiles';
 import type { Workspace } from '../models/workspace';
 import { streamAuditLogCsv } from './auditLogExport';
 import { getDb } from './db';
+import { getDeletedSourceFileKeys } from './deletedSourceFiles';
 import { sendEmail } from './email';
 import { generateTableExcelExport } from './exportExcel';
 import { getExportWorkspaceName } from './exportFormatting';
@@ -249,7 +250,8 @@ const markDelivered = async (job: ExportJobDocument) => {
 };
 
 const planArchives = async (job: ExportJobDocument): Promise<StepResult> => {
-	const uploads = await listWorkspaceObjects(`uploads/${job.workspaceId}/`, 'uploads');
+	const deletedKeys = await getDeletedSourceFileKeys(job.workspaceId);
+	const uploads = (await listWorkspaceObjects(`uploads/${job.workspaceId}/`, 'uploads')).filter(({ key }) => !deletedKeys.has(key));
 	if (uploads.some(({ size }) => size > 2 * ARCHIVE_UPLOAD_BYTES)) throw new OversizedWorkspaceUpload(OVERSIZED_UPLOAD);
 	const paths = await uploadPaths(job.workspaceId, uploads.map(({ key }) => key));
 	const workspaceName = await getExportWorkspaceName(job.workspaceId);
@@ -287,6 +289,7 @@ const buildArchive = async (job: ExportJobDocument, index: number): Promise<Step
 	const archives = state.archives!;
 	const { s3Key, manifestKey, start } = archives[index];
 	const uploads = manifestKey ? await json(await getExportObjectStream(manifestKey)) as UploadEntry[] : [];
+	const deletedKeys = await getDeletedSourceFileKeys(job.workspaceId);
 
 	const archive = archiver('zip', { zlib: { level: 6 } });
 	const body = archive.pipe(new PassThrough());
@@ -307,6 +310,7 @@ const buildArchive = async (job: ExportJobDocument, index: number): Promise<Step
 		}
 		for (const [position, { key, path, etag }] of uploads.entries()) {
 			if (!key.startsWith(`uploads/${job.workspaceId}/`)) throw new Error('Invalid workspace upload');
+			if (deletedKeys.has(key)) continue;
 			await add(await getUploadObjectStream(key, etag), path, true);
 			if ((position + 1) % PROGRESS_EVERY === 0) await updateProgress(job, 'uploads', start + position + 1, state.total);
 		}

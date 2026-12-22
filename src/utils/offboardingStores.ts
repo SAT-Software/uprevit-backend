@@ -4,6 +4,7 @@ import { DeleteObjectsCommand, ListObjectVersionsCommand, S3Client } from '@aws-
 import { Db, ObjectId, WithId } from 'mongodb';
 import type { User } from '../models/user';
 import type { OffboardingJob } from '../models/offboarding';
+import { DELETED_SOURCE_FILES_COLLECTION } from '../models/sourceFiles';
 import { requireSafe } from './offboarding';
 import { readSecureParameter } from './ssm';
 import { toPersistedUploadKey } from './s3-storage';
@@ -29,7 +30,7 @@ const versions = async (Bucket: string, Prefix: string, exact: boolean) => {
 	return entries;
 };
 
-const assetReferences = async (db: Db, workspaceId: ObjectId, excludedMember?: ObjectId) => {
+export const assetReferences = async (db: Db, workspaceId: ObjectId, excludedMember?: ObjectId) => {
 	const keys = new Set<string>();
 	const sources = [
 		db.collection('workspaces').find({ _id: workspaceId }, { projection: { logo: 1 } }),
@@ -67,8 +68,9 @@ export const storedFiles = async (db: Db, job: OffboardingJob, members: Member[]
 	const base = `uploads/${workspaceId}/`;
 	if (!memberId) {
 		await collect(uploads, base);
+		const deletedKeys = await db.collection(DELETED_SOURCE_FILES_COLLECTION).distinct('key', { workspace_id: workspaceId, key: { $gt: '' } });
 		const refs = await assetReferences(db, workspaceId);
-		for (const key of refs) {
+		for (const key of new Set<string>([...refs, ...deletedKeys])) {
 			if (!key.startsWith(base) && !members.some((m) => loginIds(m).some((sub) => key.startsWith(`uploads/pending/${sub}/`)))) {
 				requireSafe(!(await versions(uploads, key, true)).length, 'Unscoped upload found. Verify legacy ownership before deletion.');
 			}

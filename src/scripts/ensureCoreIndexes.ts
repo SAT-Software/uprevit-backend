@@ -42,6 +42,7 @@ const CORE_INDEXES: Record<string, CoreIndex[]> = {
 		{ workspace_id: 1, type: 1 },
 		{ key: { workspace_id: 1, key: 1 }, unique: true, partialFilterExpression: { type: 'file', key: { $type: 'string' } } },
 	],
+	deletedSourceFiles: [{ workspace_id: 1, deletionId: 1 }, { deletedAt: 1 }],
 	auditLogV2: [{ workspaceId: 1, occurredAt: -1 }],
 };
 

@@ -1,17 +1,18 @@
 import { Db, Document, ObjectId, WithId } from 'mongodb';
 import type { User } from '../models/user';
 import type { OffboardingJob } from '../models/offboarding';
+import { DELETED_SOURCE_FILES_COLLECTION } from '../models/sourceFiles';
 import { loginIds } from './offboardingStores';
 import { requireSafe } from './offboarding';
 
-const tenantCollections = ['products', 'projects', 'departments', 'sourceFiles', 'bookmarks'];
+const tenantCollections = ['products', 'projects', 'departments', 'sourceFiles', DELETED_SOURCE_FILES_COLLECTION, 'bookmarks'];
 const workspaceCollections = [
 	'workflows', 'workflowCounters', 'workflowDiscussion', 'workflowEvents', 'notifications', 'auditLogV2',
 	'savedQueries', 'supportAttachments', 'exportJobs', 'uploadGrants', 'workspaceOnboarding', 'users',
 ];
 
 const legacyScope = async (db: Db, workspaceId: ObjectId) => {
-	const ids = (await Promise.all(['products', 'projects', 'departments', 'sourceFiles'].map((name) =>
+	const ids = (await Promise.all(['products', 'projects', 'departments', 'sourceFiles', DELETED_SOURCE_FILES_COLLECTION].map((name) =>
 		db.collection(name).distinct('_id', { workspace_id: workspaceId })))).flat();
 	return { entityId: { $in: ids.flatMap((id) => [id, id.toString()]) } };
 };
