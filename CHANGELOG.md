@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.0] - 2026-12-22
+
+### Added
+
+- Added a 30-day restore for deleted source files and folders. Deleted items are listed with who deleted them and the days left, and a restore brings a folder back with everything that was deleted with it.
+- Added a daily job that permanently removes source files after the restore window. It skips workspaces on a legal hold, files that are still in use and folders linked to a product version that is in review, released or obsolete.
+- Added a database index for deleted source files to `npm --prefix src run ensure:core-indexes`.
+
+### Updated
+
+- Recently deleted source files no longer count toward storage and are left out of workspace exports. Workspace offboarding still removes them.
+- Bumped package and lockfile versions to `0.15.0`.
+
+### Fixed
+
+- Kept images whose file name doesn't match their real format, such as a PNG named `.jpg`. The upload check used to delete them about an hour after upload. It now also keeps any file that is still in use.
+- Cleared the saved callouts when label artwork is replaced or removed, so PDF exports no longer show the old artwork.
+- Blocked deleting source files and folders linked to a product version that is in review, released or obsolete. The message names the product.
+
 ## [0.14.0] - 2026-12-22
 
 ### Added

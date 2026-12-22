@@ -1,5 +1,5 @@
 {
-	"version": "0.14.0",
+	"version": "0.15.0",
 	"scripts": {
 		"prepare:sam-env": "node ../scripts/prepare-sam-env.mjs",
 		"start:local": "npm run prepare:sam-env && sam local start-api -t ../template.yaml --env-vars ../.sam-local-env.json",
