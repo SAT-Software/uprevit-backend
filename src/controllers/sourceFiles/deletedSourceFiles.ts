@@ -33,14 +33,14 @@ const listDeleted = async (event: APIGatewayProxyEvent, workspaceId: ObjectId): 
 		defaultOrder: 'desc',
 	});
 	if (listQuery.error) return listQuery.error;
-	const { page, limit, skip } = listQuery.value!;
+	const { page, limit, skip, order } = listQuery.value!;
 
 	const collection = (await getDb()).collection<DeletedSourceFile>(DELETED_SOURCE_FILES_COLLECTION);
 	const match = { workspace_id: workspaceId, ...restorable(), $expr: { $eq: ['$_id', '$deletionId'] } };
 	const [items, totalCount] = await Promise.all([
 		collection.aggregate([
 			{ $match: match },
-			{ $sort: { deletedAt: -1, _id: 1 } },
+			{ $sort: { deletedAt: order === 'asc' ? 1 : -1, _id: 1 } },
 			{ $skip: skip },
 			{ $limit: limit },
 			{ $lookup: { from: 'sourceFiles', localField: 'parentId', foreignField: '_id', pipeline: [{ $match: { workspace_id: workspaceId } }], as: 'parent' } },
