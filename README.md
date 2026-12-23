@@ -102,8 +102,9 @@ Recommended release flow:
 2. Merge the release branch into `main`
 3. Let GitHub Actions deploy `main` to the `prod` environment
 4. Verify the deployed API and stack outputs
-5. Create the release tag
-6. Merge `main` back into `develop`
+5. In every release, run `npm --prefix src run ensure:core-indexes -- --dry-run` against the prod database, and against the demo database after `demo` deploys. Expect `Missing 0 indexes.` or only the indexes added in this release; investigate anything else before running it without `--dry-run`
+6. Create the release tag
+7. Merge `main` back into `develop`
 
 Keep release versions aligned with `../uprevit-ui`, and merge and verify the backend before the UI. For this release, use `release/0.15.0` and create the `v0.15.0` tag after production verification. After `main` deploys, fast-forward `demo` to the same `main` commit so both environments run the same SHA.
 
