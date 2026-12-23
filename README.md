@@ -6,9 +6,9 @@ The main infrastructure entrypoint is `template.yaml`, and the application code 
 
 ## Current Release
 
-**0.15.0** lets workspaces restore deleted source files for 30 days. It also keeps product images whose file name does not match their format, clears old callouts when label artwork changes, and protects source files linked to product versions that are in review, released or obsolete.
+**0.16.0** keeps the backend version aligned with the UI, which gets a clearer version comparison. The API is unchanged. The release steps now include a database index check on prod and demo.
 
-See [CHANGELOG.md](./CHANGELOG.md) for the full release notes. Use it with the `0.15.0` UI release.
+See [CHANGELOG.md](./CHANGELOG.md) for the full release notes. Use it with the `0.16.0` UI release.
 
 ## Environment Variables
 
@@ -102,10 +102,15 @@ Recommended release flow:
 2. Merge the release branch into `main`
 3. Let GitHub Actions deploy `main` to the `prod` environment
 4. Verify the deployed API and stack outputs
-5. Create the release tag
-6. Merge `main` back into `develop`
+5. In every release, run `MONGODB_URI=... DB_NAME=... npm --prefix src run ensure:core-indexes -- --dry-run` with the prod values, and again with the demo values after `demo` deploys. Expect `Missing 0 indexes.` or only the indexes added in this release; investigate anything else before running it without `--dry-run`
+6. Create the release tag
+7. Merge `main` back into `develop`
 
-Keep release versions aligned with `../uprevit-ui`, and merge and verify the backend before the UI. For this release, use `release/0.15.0` and create the `v0.15.0` tag after production verification. After `main` deploys, fast-forward `demo` to the same `main` commit so both environments run the same SHA.
+Keep release versions aligned with `../uprevit-ui`, and merge and verify the backend before the UI. For this release, use `release/0.16.0` and create the `v0.16.0` tag after production verification. After `main` deploys, fast-forward `demo` to the same `main` commit so both environments run the same SHA.
+
+### 0.16.0 release steps
+
+No data migration, new index, variable or permission is required. Run the index check in step 5 and expect `Missing 0 indexes.`
 
 ### 0.15.0 release steps
 
