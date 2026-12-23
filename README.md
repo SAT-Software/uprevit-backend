@@ -102,7 +102,7 @@ Recommended release flow:
 2. Merge the release branch into `main`
 3. Let GitHub Actions deploy `main` to the `prod` environment
 4. Verify the deployed API and stack outputs
-5. In every release, run `npm --prefix src run ensure:core-indexes -- --dry-run` against the prod database, and against the demo database after `demo` deploys. Expect `Missing 0 indexes.` or only the indexes added in this release; investigate anything else before running it without `--dry-run`
+5. In every release, run `MONGODB_URI=... DB_NAME=... npm --prefix src run ensure:core-indexes -- --dry-run` with the prod values, and again with the demo values after `demo` deploys. Expect `Missing 0 indexes.` or only the indexes added in this release; investigate anything else before running it without `--dry-run`
 6. Create the release tag
 7. Merge `main` back into `develop`
 
