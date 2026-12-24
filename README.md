@@ -6,9 +6,9 @@ The main infrastructure entrypoint is `template.yaml`, and the application code 
 
 ## Current Release
 
-**0.16.2** keeps the backend version aligned with the UI hotfix for comparing versions. The API is unchanged.
+**0.16.3** keeps the backend version aligned with the UI release for comparing versions. The API is unchanged.
 
-See [CHANGELOG.md](./CHANGELOG.md) for the full release notes. Use it with the `0.16.2` UI release.
+See [CHANGELOG.md](./CHANGELOG.md) for the full release notes. Use it with the `0.16.3` UI release.
 
 ## Environment Variables
 
@@ -106,7 +106,11 @@ Recommended release flow:
 6. Create the release tag
 7. Merge `main` back into `develop`
 
-Keep release versions aligned with `../uprevit-ui`, and merge and verify the backend before the UI. For this release, use `hotfix/mark-missed-text-edits` and create the `v0.16.2` tag after production verification. After `main` deploys, fast-forward `demo` to the same `main` commit so both environments run the same SHA.
+Keep release versions aligned with `../uprevit-ui`, and merge and verify the backend before the UI. For this release, use `release/0.16.3` and create the `v0.16.3` tag after production verification. After `main` deploys, fast-forward `demo` to the same `main` commit so both environments run the same SHA.
+
+### 0.16.3 release steps
+
+No data migration, new index, variable or permission is required. Run the index check in step 5 and expect `Missing 0 indexes.`
 
 ### 0.16.2 release steps
 
