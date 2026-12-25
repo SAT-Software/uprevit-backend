@@ -53,6 +53,8 @@ const UPDATE_CLIENT_KEYS = [
 	'RefreshTokenRotation',
 ];
 
+const WRITE_ATTRIBUTES = ['name'];
+
 const STANDARD_TOKEN_VALIDITY = {
 	RefreshTokenValidity: 5,
 	AccessTokenValidity: 60,
@@ -139,6 +141,7 @@ function pickUpdateFields(client) {
 
 function buildDesiredPayload(current, args) {
 	const next = pickUpdateFields(current);
+	next.WriteAttributes = [...WRITE_ATTRIBUTES];
 	next.ExplicitAuthFlows = (next.ExplicitAuthFlows || []).filter((flow) => flow !== 'ALLOW_REFRESH_TOKEN_AUTH');
 	next.RefreshTokenRotation = {
 		Feature: 'ENABLED',

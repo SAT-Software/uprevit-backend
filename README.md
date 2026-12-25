@@ -6,9 +6,9 @@ The main infrastructure entrypoint is `template.yaml`, and the application code 
 
 ## Current Release
 
-**0.16.4** keeps the backend version aligned with the UI release for the label filters. The API is unchanged.
+**0.16.5** keeps removed members inactive until an admin invites them again.
 
-See [CHANGELOG.md](./CHANGELOG.md) for the full release notes. Use it with the `0.16.4` UI release.
+See [CHANGELOG.md](./CHANGELOG.md) for the full release notes. Use it with the `0.16.5` UI release.
 
 ## Environment Variables
 
@@ -106,7 +106,11 @@ Recommended release flow:
 6. Create the release tag
 7. Merge `main` back into `develop`
 
-Keep release versions aligned with `../uprevit-ui`, and merge and verify the backend before the UI. For this release, use `release/0.16.4` and create the `v0.16.4` tag after production verification. After `main` deploys, fast-forward `demo` to the same `main` commit so both environments run the same SHA.
+Keep release versions aligned with `../uprevit-ui`, and merge and verify the backend before the UI. For this release, use `release/0.16.5` and create the `v0.16.5` tag after production verification. After `main` deploys, fast-forward `demo` to the same `main` commit so both environments run the same SHA.
+
+### 0.16.5 release steps
+
+No data migration, new index, variable, permission or Cognito step is required. Run the index check in step 5 and expect `Missing 0 indexes.`
 
 ### 0.16.4 release steps
 
