@@ -59,7 +59,7 @@ export const handler = withTelemetry(async (event: APIGatewayProxyEvent): Promis
 		}
 
 		const updateResult = await db.collection("users").updateOne(
-			{ cognitoSub: context.cognitoSub, workspaceId: context.workspaceId },
+			{ cognitoSub: context.cognitoSub, workspaceId: context.workspaceId, status: { $ne: 'inactive' } },
 			{
 				$set: {
 					name: input.name,

@@ -82,7 +82,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		const existingUser = await db.collection<User>('users').findOne({ $or: [{ cognitoSub }, { email: normalizedEmail }] });
 		const canResume = pending && existingUser?._id.equals(pending.userId)
 			&& existingUser.workspaceId?.equals(pending.workspaceId) && existingUser.cognitoSub === cognitoSub
-			&& existingUser.email === normalizedEmail && ['inactive', 'active'].includes(existingUser.status);
+			&& existingUser.email === normalizedEmail && !existingUser.removedAt && ['inactive', 'active'].includes(existingUser.status);
 		if (pending?.completed || (pending && !canResume) || (existingUser && !pending)
 			|| (attributes.get('custom:workspaceId') && attributes.get('custom:workspaceId') !== pending?.workspaceId.toString())) {
 			return ResponseWrapper.conflict('This account is already associated with a workspace');
@@ -182,7 +182,11 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		if (!seatCheck.allowed) return ResponseWrapper.forbidden(seatCheck.reason);
 
 		// Publish workspace claims only after MongoDB membership is ready.
-		await db.collection<User>('users').updateOne({ _id: userId, cognitoSub, workspaceId }, { $set: { status: 'active' } });
+		const activated = await db.collection<User>('users').updateOne(
+			{ _id: userId, cognitoSub, workspaceId, removedAt: { $exists: false } },
+			{ $set: { status: 'active' } },
+		);
+		if (!activated.matchedCount) return ResponseWrapper.conflict('This account is no longer a member of this workspace');
 		await cognito.send(new AdminUpdateUserAttributesCommand({
 			UserPoolId: process.env.USER_POOL_ID!,
 			Username: caller.Username || username,
