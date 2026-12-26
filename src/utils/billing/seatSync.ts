@@ -175,7 +175,7 @@ const loadSyncState = async (workspaceId: ObjectId) => {
  * Brings one workspace's Chargebee seat and SSO quantities in line with its current members when the counts changed
  * since the last check, the last sync did not finish, or a day has passed. Added people are charged pro rata now and
  * removed people come off at the next renewal. With a blocking seat limit the purchased seats stay as they are and only
- * SSO people are updated.
+ * SSO people are updated. A workspace nobody has joined yet keeps the subscription as staff set it up.
  * @param {ObjectId} workspaceId Workspace with a linked subscription
  * @return {Promise<string>} Whether the subscription was changed, already right, or could not be synced
  */
@@ -183,8 +183,10 @@ export const syncWorkspaceSeats = async (workspaceId: ObjectId): Promise<'change
 	const before = await loadSyncState(workspaceId);
 	if (!before) return 'skipped';
 	const { seatSync } = before.account;
+	const members = await countActiveSeatsByClass(workspaceId);
+	if (members.full + members.approver + members.manager === 0) return 'skipped';
 	if (!before.workspace.billingSyncUntil && seatSync && Date.now() - seatSync.checkedAt.getTime() < RECHECK_AFTER_MS
-		&& seatSync.key === buildSyncKey(before.account, before.workspace, await countActiveSeatsByClass(workspaceId))) return 'unchanged';
+		&& seatSync.key === buildSyncKey(before.account, before.workspace, members)) return 'unchanged';
 
 	requireSeatPrices();
 	const lease = await claimBillingSync(workspaceId, before.workspace);
