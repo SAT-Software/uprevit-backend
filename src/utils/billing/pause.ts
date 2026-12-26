@@ -347,20 +347,29 @@ const cancelScheduledPause = async (workspaceId: ObjectId, pause: WorkspacePause
 	}
 };
 
-const buildResumeItems = async (workspaceId: ObjectId, subscription: ChargebeeSubscription): Promise<WorkspacePauseItem[]> => {
+/**
+ * Builds the items a resumed subscription is billed for. A workspace that blocks at its seat limit gets its purchased seats
+ * back, which the mirrored limits keep while it is paused; others are billed for current members. SSO always counts members.
+ * @param {BillingAccount} account Billing account of the paused workspace
+ * @param {ChargebeeSubscription} subscription Paused subscription
+ * @return {Promise<WorkspacePauseItem[]>} Items to bill from the resume
+ */
+const buildResumeItems = async (account: BillingAccount, subscription: ChargebeeSubscription): Promise<WorkspacePauseItem[]> => {
 	requireSeatPrices();
-	const counts = await countActiveSeatsByClass(workspaceId);
+	const counts = await countActiveSeatsByClass(account.workspaceId);
+	const limits = normalizeLimits(account);
+	const seats = isSeatLimitBlocking(account) ? { full: limits.seats, approver: limits.approverSeats } : counts;
 	const items = buildPauseTarget(subscription, counts);
-	if (counts.full > 0) {
+	if (seats.full > 0) {
 		items.push({
 			itemPriceId: await findSubscriptionItemPriceId(getChargebeeSeatAddonItemPriceIds(), subscription, 'User seat'),
-			quantity: counts.full,
+			quantity: seats.full,
 		});
 	}
-	if (counts.approver > 0) {
+	if (seats.approver > 0) {
 		items.push({
 			itemPriceId: await findSubscriptionItemPriceId(getChargebeeApproverSeatAddonItemPriceIds(), subscription, 'Approver seat'),
-			quantity: counts.approver,
+			quantity: seats.approver,
 		});
 	}
 	return items;
@@ -410,9 +419,9 @@ const isPendingInvoiceError = (error: unknown): boolean =>
 	error instanceof ChargebeeRequestError && error.status < 500 && error.message.includes('needs to be closed');
 
 export const previewWorkspaceResume = async (workspaceId: ObjectId) => {
-	const { workspace } = await loadPauseContext(workspaceId);
+	const { workspace, account } = await loadPauseContext(workspaceId);
 	const { pause, subscription } = await assertResumable(workspace);
-	const items = pause.resumeItems ?? await buildResumeItems(workspaceId, subscription as ChargebeeSubscription);
+	const items = pause.resumeItems ?? await buildResumeItems(account, subscription as ChargebeeSubscription);
 	const coupons = pause.resumeCouponIds
 		? { apply: pause.resumeCouponIds, support: [] }
 		: await resolveResumeCoupons(pause);
@@ -487,7 +496,7 @@ export const resumeWorkspacePause = async (
 			throw new PauseConflictError('Billing is updating the paused subscription. Try again in a minute.');
 		}
 		operationId = randomUUID();
-		items = await buildResumeItems(workspaceId, current as ChargebeeSubscription);
+		items = await buildResumeItems(account, current as ChargebeeSubscription);
 		const coupons = await resolveResumeCoupons(pause);
 		couponIds = coupons.apply;
 		if (quote !== resumeQuote(items, couponIds)) {
