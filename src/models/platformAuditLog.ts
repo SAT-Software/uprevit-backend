@@ -13,6 +13,7 @@ export const PLATFORM_AUDIT_ACTIONS = [
 	'workspace_admin.invite.create',
 	'workspace.freeze.update',
 	'workspace.pause.update',
+	'workspace.subscription.update',
 	'workspace.offboarding',
 	'workspace.features.update',
 	'billing.account.view',

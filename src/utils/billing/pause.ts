@@ -38,7 +38,7 @@ const SCHEDULE_CONFIRM_GRACE_MS = 2 * 60 * 1000;
 const TERM_START_TOLERANCE_MS = 60 * 1000;
 const RESUME_RENEWAL_DELAY_MS = 5 * 60 * 1000;
 const BILLING_SYNC_LEASE_MS = 5 * 60 * 1000;
-const BILLING_SYNCING = 'Billing is updating the subscription. Try again in a few minutes.';
+export const BILLING_SYNCING = 'Billing is updating the subscription. Try again in a few minutes.';
 
 const workspaces = async () => (await getDb()).collection<Workspace>('workspaces');
 
@@ -54,7 +54,7 @@ export const requireSeatPrices = () => {
 	}
 };
 
-const isDefinitiveRejection = (error: unknown) =>
+export const isDefinitiveRejection = (error: unknown) =>
 	error instanceof ChargebeeRequestError && error.status < 500 && ![408, 409, 429].includes(error.status);
 
 export const recurringItems = (subscription: ChargebeeSubscription): WorkspacePauseItem[] =>
@@ -195,7 +195,7 @@ const pauseGuard = (workspace: Workspace) => ({
 	'workspaceUsageFreeze.enabled': workspace.workspaceUsageFreeze?.enabled ?? { $exists: false },
 });
 
-const loadPauseContext = async (workspaceId: ObjectId) => {
+export const loadPauseContext = async (workspaceId: ObjectId) => {
 	const workspace = await (await workspaces()).findOne({ _id: workspaceId });
 	if (!workspace) throw new PauseConflictError('Workspace not found');
 	if (isBillingSyncing(workspace)) throw new PauseConflictError(BILLING_SYNCING);
@@ -319,6 +319,7 @@ export const cancelWorkspacePause = async (workspaceId: ObjectId): Promise<void>
 	if (!pause || isWorkspacePaused(workspace)) {
 		throw new PauseConflictError('Only a pause that has not started can be cancelled');
 	}
+	if (workspace.endedAt) throw new PauseConflictError('The subscription is set to end. Keep it before cancelling the pause.');
 
 	if (pause.startsAt.getTime() <= Date.now() + TERM_START_TOLERANCE_MS) {
 		throw new PauseConflictError('The pause starts within a minute. Resume it once it has started.');
@@ -664,13 +665,13 @@ const syncPausedSso = async (workspaceId: ObjectId, pause: WorkspacePause, subsc
 export const reconcileWorkspacePauses = async (now = new Date()) => {
 	const pending = await (await workspaces()).find(
 		{ workspacePause: { $exists: true } },
-		{ projection: { _id: 1, workspacePause: 1 } },
+		{ projection: { _id: 1, workspacePause: 1, endedAt: 1 } },
 	).toArray();
 	let reconciled = 0;
 	let failed = 0;
 
-	for (const { _id: workspaceId, workspacePause: pause } of pending) {
-		if (!workspaceId || !pause) continue;
+	for (const { _id: workspaceId, workspacePause: pause, endedAt } of pending) {
+		if (!workspaceId || !pause || endedAt) continue;
 		try {
 			if (pause.status === 'resuming') {
 				if (now.getTime() - pause.updatedAt.getTime() < RESUME_RETRY_AFTER_MS) continue;

@@ -9,10 +9,22 @@ export type WorkspaceFreeze = {
 
 export type WorkspacePauseItem = { itemPriceId: string; quantity?: number };
 
+export type WorkspaceActor = { kind: 'workspace_admin' | 'platform_admin'; id: ObjectId };
+
+export type SubscriptionCancellation = {
+	subscriptionId: string;
+	endsAt: Date;
+	requestedAt: Date;
+	requestedBy: WorkspaceActor;
+	/** Chargebee's own time of the scheduled cancellation, once it confirmed it. */
+	chargebeeScheduledAt?: number;
+	remainingBillingCycles?: number;
+};
+
 export type WorkspacePause = {
 	status: 'scheduled' | 'paused' | 'resuming';
 	requestedAt: Date;
-	requestedBy: { kind: 'workspace_admin' | 'platform_admin'; id: ObjectId };
+	requestedBy: WorkspaceActor;
 	subscriptionId: string;
 	startsAt: Date;
 	confirmedAt?: Date;
@@ -47,6 +59,8 @@ export type Workspace = {
 	workspaceUsageFreeze?: WorkspaceFreeze;
 	workspaceAccessFreeze?: WorkspaceFreeze;
 	workspacePause?: WorkspacePause;
+	/** Last cancellation made in the app; it applies only while `endedAt` still matches it. */
+	subscriptionCancellation?: SubscriptionCancellation;
 	/** Set while the app changes the Chargebee subscription; left behind when that change did not finish. */
 	billingSyncUntil?: Date;
 	endedAt?: Date;

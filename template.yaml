@@ -2739,6 +2739,32 @@ Resources:
     Metadata:
       BuildMethod: makefile
 
+  BillingCancellationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/billing/cancellation.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
+      Events:
+        BillingGetCancellation:
+          Type: Api
+          Properties:
+            Path: /billing/cancellation
+            Method: get
+        BillingUpdateCancellation:
+          Type: Api
+          Properties:
+            Path: /billing/cancellation
+            Method: post
+    Metadata:
+      BuildMethod: makefile
+
   BillingGetChargebeeFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -3153,6 +3179,27 @@ Resources:
           Type: Api
           Properties:
             Path: /platform-admin/workspaces/{workspaceId}/pause
+            Method: post
+    Metadata:
+      BuildMethod: makefile
+
+  PlatformAdminCancellationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/platformAdmin/cancellation.lambdaHandler
+      Environment:
+        Variables:
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+          CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSeatAddonItemPriceIdMonthly
+          CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
+          CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
+      Events:
+        PlatformAdminCancellation:
+          Type: Api
+          Properties:
+            Path: /platform-admin/workspaces/{workspaceId}/cancellation
             Method: post
     Metadata:
       BuildMethod: makefile

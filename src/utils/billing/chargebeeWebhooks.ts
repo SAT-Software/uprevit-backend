@@ -5,7 +5,7 @@ import {
 	type BillingAccountStatus,
 	type BillingCadence,
 } from '../../models/billing';
-import type { Workspace } from '../../models/workspace';
+import type { SubscriptionCancellation, Workspace } from '../../models/workspace';
 import { getDb, withTransaction } from '../db';
 import { logError } from '../logger';
 import {
@@ -279,7 +279,8 @@ export const applyChargebeeSubscriptionMirror = async ({
 			}
 		} else if (current.chargebee?.subscriptionId) {
 			const relink = await db.collection<Workspace>('workspaces').updateOne(
-				{ _id: current.workspaceId, workspacePause: { $exists: false }, deletionJobId: { $exists: false } },
+				{ _id: current.workspaceId, workspacePause: { $exists: false }, deletionJobId: { $exists: false },
+					billingSyncUntil: { $not: { $gt: new Date() } } },
 				{ $set: { contractUpdatedAt: new Date() } },
 				{ session },
 			);
@@ -337,6 +338,21 @@ export const chargebeeContractEnd = (subscription: ChargebeeSubscription): Date 
 	return end;
 };
 
+export const CANCELLATION_MATCH_MS = 2 * 60 * 1000;
+
+/**
+ * Tells whether the end Chargebee has scheduled comes from this app cancellation and not from a later change made elsewhere.
+ * @param {SubscriptionCancellation} cancellation Cancellation saved by the app just before it called Chargebee
+ * @param {ChargebeeSubscription} subscription Subscription set to end
+ * @return {boolean} Whether they are the same cancellation
+ */
+export const isCancellationOf = (cancellation: SubscriptionCancellation, subscription: ChargebeeSubscription): boolean => {
+	const scheduledAt = subscription.cancel_schedule_created_at ?? 0;
+	return cancellation.subscriptionId === subscription.id && (cancellation.chargebeeScheduledAt
+		? cancellation.chargebeeScheduledAt === scheduledAt
+		: Math.abs(scheduledAt * 1000 - cancellation.requestedAt.getTime()) < CANCELLATION_MATCH_MS);
+};
+
 const syncContractEndFromChargebee = async (
 	db: Db,
 	session: ClientSession,
@@ -347,6 +363,15 @@ const syncContractEndFromChargebee = async (
 	if (endedAt === undefined) return;
 	const workspaces = db.collection<Workspace>('workspaces');
 	const workspace = await workspaces.findOne({ _id: workspaceId }, { session });
+	if (subscription.status === 'cancelled' && workspace?.workspacePause?.subscriptionId === subscription.id
+		&& (workspace.workspacePause.status === 'scheduled' || !workspace.endedAt || workspace.contractEndSource === 'chargebee')) {
+		await workspaces.updateOne({ _id: workspaceId }, { $unset: { workspacePause: '' } }, { session });
+	}
+	if (subscription.status === 'non_renewing' && workspace?.subscriptionCancellation) {
+		await workspaces.updateOne({ _id: workspaceId }, isCancellationOf(workspace.subscriptionCancellation, subscription)
+			? { $set: { 'subscriptionCancellation.chargebeeScheduledAt': subscription.cancel_schedule_created_at } }
+			: { $unset: { subscriptionCancellation: '' } }, { session });
+	}
 	if (!workspace || workspace.endedAt?.getTime() === endedAt?.getTime()) return;
 	if (workspace.endedAt && workspace.contractEndSource !== 'chargebee') return;
 	if (workspace.deletionJobId) throw new Error('Retry contract sync after offboarding unlocks');
@@ -355,7 +380,7 @@ const syncContractEndFromChargebee = async (
 		_id: workspaceId, deletionJobId: { $exists: false }, endedAt: workspace.endedAt ?? { $exists: false },
 	}, endedAt
 		? { $set: { endedAt, contractEndSource: 'chargebee', ...changed }, $unset: { 'offboarding.earlyRequest': '' } }
-		: { $set: changed, $unset: { endedAt: '', contractEndSource: '', 'offboarding.earlyRequest': '' } }, { session });
+		: { $set: changed, $unset: { endedAt: '', contractEndSource: '', subscriptionCancellation: '', 'offboarding.earlyRequest': '' } }, { session });
 	if (!result.matchedCount) throw new Error('Retry contract sync after workspace change');
 };
 
