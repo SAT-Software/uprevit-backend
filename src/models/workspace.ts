@@ -20,6 +20,7 @@ export type WorkspacePause = {
 	ssoSyncStartedAt?: Date;
 	ssoSyncedAt?: Date;
 	target: WorkspacePauseItem[];
+	purchasedSeats?: { full: number; approver: number };
 	coupons: Array<{ id: string; applyTill?: Date }>;
 	resumeItems?: WorkspacePauseItem[];
 	resumeCouponIds?: string[];

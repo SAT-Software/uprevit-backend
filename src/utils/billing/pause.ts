@@ -23,7 +23,7 @@ import {
 	type ChargebeeSubscription,
 } from './chargebeeClient';
 import { getBillingAccountByWorkspaceId, normalizeLimits } from './billingAccounts';
-import { applyChargebeeSubscriptionMirror } from './chargebeeWebhooks';
+import { applyChargebeeSubscriptionMirror, purchasedSeatCounts } from './chargebeeWebhooks';
 import { endOfBillingPeriod } from './billingPeriod';
 import { isWorkspacePaused } from './enforcement';
 import { serializeWorkspacePause } from './serializers';
@@ -39,6 +39,7 @@ const TERM_START_TOLERANCE_MS = 60 * 1000;
 const RESUME_RENEWAL_DELAY_MS = 5 * 60 * 1000;
 const BILLING_SYNC_LEASE_MS = 5 * 60 * 1000;
 const BILLING_SYNCING = 'Billing is updating the subscription. Try again in a few minutes.';
+const MISSING_PURCHASED_SEATS = 'Purchased seat counts are unavailable. Contact Uprevit support.';
 
 const workspaces = async () => (await getDb()).collection<Workspace>('workspaces');
 
@@ -275,6 +276,7 @@ export const requestWorkspacePause = async (workspaceId: ObjectId, actor: PauseA
 		subscriptionId,
 		startsAt: new Date(subscription.current_term_end * 1000),
 		target: buildPauseTarget(subscription, counts),
+		purchasedSeats: purchasedSeatCounts(subscription),
 		coupons: (subscription.coupons ?? []).map((coupon) => ({
 			id: coupon.coupon_id,
 			...(coupon.apply_till ? { applyTill: new Date(coupon.apply_till * 1000) } : {}),
@@ -347,18 +349,15 @@ const cancelScheduledPause = async (workspaceId: ObjectId, pause: WorkspacePause
 	}
 };
 
-/**
- * Builds the items a resumed subscription is billed for. A workspace that blocks at its seat limit gets its purchased seats
- * back, which the mirrored limits keep while it is paused; others are billed for current members. SSO always counts members.
- * @param {BillingAccount} account Billing account of the paused workspace
- * @param {ChargebeeSubscription} subscription Paused subscription
- * @return {Promise<WorkspacePauseItem[]>} Items to bill from the resume
- */
-const buildResumeItems = async (account: BillingAccount, subscription: ChargebeeSubscription): Promise<WorkspacePauseItem[]> => {
+const buildResumeItems = async (
+	account: BillingAccount,
+	pause: WorkspacePause,
+	subscription: ChargebeeSubscription,
+): Promise<WorkspacePauseItem[]> => {
 	requireSeatPrices();
 	const counts = await countActiveSeatsByClass(account.workspaceId);
-	const limits = normalizeLimits(account);
-	const seats = isSeatLimitBlocking(account) ? { full: limits.seats, approver: limits.approverSeats } : counts;
+	const seats = isSeatLimitBlocking(account) ? pause.purchasedSeats : counts;
+	if (!seats) throw new PauseConflictError(MISSING_PURCHASED_SEATS);
 	const items = buildPauseTarget(subscription, counts);
 	if (seats.full > 0) {
 		items.push({
@@ -421,7 +420,8 @@ const isPendingInvoiceError = (error: unknown): boolean =>
 export const previewWorkspaceResume = async (workspaceId: ObjectId) => {
 	const { workspace, account } = await loadPauseContext(workspaceId);
 	const { pause, subscription } = await assertResumable(workspace);
-	const items = pause.resumeItems ?? await buildResumeItems(account, subscription as ChargebeeSubscription);
+	if (isSeatLimitBlocking(account) && !pause.purchasedSeats) throw new PauseConflictError(MISSING_PURCHASED_SEATS);
+	const items = pause.resumeItems ?? await buildResumeItems(account, pause, subscription as ChargebeeSubscription);
 	const coupons = pause.resumeCouponIds
 		? { apply: pause.resumeCouponIds, support: [] }
 		: await resolveResumeCoupons(pause);
@@ -496,7 +496,7 @@ export const resumeWorkspacePause = async (
 			throw new PauseConflictError('Billing is updating the paused subscription. Try again in a minute.');
 		}
 		operationId = randomUUID();
-		items = await buildResumeItems(account, current as ChargebeeSubscription);
+		items = await buildResumeItems(account, pause, current as ChargebeeSubscription);
 		const coupons = await resolveResumeCoupons(pause);
 		couponIds = coupons.apply;
 		if (quote !== resumeQuote(items, couponIds)) {
@@ -546,6 +546,7 @@ export const resumeWorkspacePause = async (
 			&& couponIds.every((id) => live.coupons?.some((coupon) => coupon.coupon_id === id))) {
 			return finish(live);
 		}
+		if (isSeatLimitBlocking(account) && !pause.purchasedSeats) throw new PauseConflictError(MISSING_PURCHASED_SEATS);
 		if (!matchesTarget(live, pause.target)) {
 			throw new PauseConflictError('Subscription items changed during resume. Contact Uprevit support.');
 		}
