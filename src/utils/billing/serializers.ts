@@ -1,6 +1,6 @@
 import { ObjectId } from 'mongodb';
 import type { BillingAccount, UsageEvent } from '../../models/billing';
-import type { Workspace } from '../../models/workspace';
+import type { SubscriptionCancellation, Workspace } from '../../models/workspace';
 import { bytesToGb, resolveUsagePeriod } from './billingPeriod';
 import { limitsToUsageLimits, normalizeLimits } from './billingAccounts';
 import { resolveEffectiveLimits } from './effectiveLimits';
@@ -82,6 +82,21 @@ export const serializeWorkspacePause = (workspace: Workspace) => {
 	};
 };
 
+export const getAppCancellation = (workspace: Workspace): SubscriptionCancellation | null => {
+	const cancellation = workspace.subscriptionCancellation;
+	return cancellation && workspace.contractEndSource === 'chargebee'
+		&& workspace.endedAt?.getTime() === cancellation.endsAt.getTime()
+		? cancellation
+		: null;
+};
+
+export const serializeWorkspaceCancellation = (workspace: Workspace) => (workspace.endedAt
+	? {
+		endsAt: workspace.endedAt.toISOString(),
+		requestedBy: getAppCancellation(workspace)?.requestedBy.kind ?? null,
+	}
+	: null);
+
 export const serializeWorkspaceFreezes = (workspace: Workspace) => ({
 	usageFreeze: workspace.workspaceUsageFreeze
 		? {
@@ -97,6 +112,7 @@ export const serializeWorkspaceFreezes = (workspace: Workspace) => ({
 		: { enabled: false, updatedAt: null },
 	endedAt: workspace.endedAt ? workspace.endedAt.toISOString() : null,
 	pause: serializeWorkspacePause(workspace),
+	cancellation: serializeWorkspaceCancellation(workspace),
 });
 
 export const buildBillingSummary = async ({

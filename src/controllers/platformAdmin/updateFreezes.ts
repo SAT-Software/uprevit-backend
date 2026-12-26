@@ -104,7 +104,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			return ResponseWrapper.conflict('Use the Chargebee date instead of clearing a linked contract.');
 		}
 
-		if (workspace.workspacePause && !isWorkspacePaused(workspace)
+		if (workspace.workspacePause && !isWorkspacePaused(workspace) && !workspace.endedAt
 			&& (input.usageFreezeEnabled || input.accessFreezeEnabled || endedAt)) {
 			if (workspace.deletionJobId) throw new WorkspaceUpdateConflict();
 			await cancelWorkspacePause(workspaceObjectId);
@@ -159,6 +159,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 				{
 					_id: workspaceObjectId, deletionJobId: { $exists: false }, contractUpdatedAt: workspace.contractUpdatedAt ?? { $exists: false },
 					'workspacePause.operationId': workspace.workspacePause?.operationId ?? { $exists: false },
+					...(updates.contractUpdatedAt ? { billingSyncUntil: { $not: { $gt: now } } } : {}),
 				},
 				{ ...(Object.keys(updates).length ? { $set: updates } : {}), ...(Object.keys(unsets).length ? { $unset: unsets } : {}) },
 				{ returnDocument: 'after', session },

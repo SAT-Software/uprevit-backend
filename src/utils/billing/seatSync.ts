@@ -17,7 +17,7 @@ import {
 	type ChargebeeSubscription,
 } from './chargebeeClient';
 import { getBillingAccountByWorkspaceId } from './billingAccounts';
-import { applyChargebeeSubscriptionMirror } from './chargebeeWebhooks';
+import { applyChargebeeSubscriptionMirror, isCancellationOf } from './chargebeeWebhooks';
 import { getWorkspaceById, isContractEnded, isWorkspacePaused } from './enforcement';
 import {
 	PauseConflictError,
@@ -95,7 +95,10 @@ const syncSubscription = async (
 	const pause = workspace.workspacePause;
 	const subscriptionId = account.chargebee?.subscriptionId as string;
 	let subscription = await retrieveChargebeeSubscription(subscriptionId);
-	if (subscription.status !== 'active') return { changed: false };
+	const cancellation = workspace.subscriptionCancellation;
+	const ending = subscription.status === 'non_renewing' && Boolean(cancellation && isCancellationOf(cancellation, subscription));
+	const unchanged = { changed: false, targets: account.seatSync?.targets, renewsAt: account.seatSync?.renewsAt };
+	if (subscription.status !== 'active' && !ending) return unchanged;
 
 	let problem: PauseConflictError | undefined;
 	const plan = await planItemChanges(account, subscription, counts).catch((error) => {
@@ -110,14 +113,16 @@ const syncSubscription = async (
 	const renewsIn = renewsAt * 1000 - Date.now();
 	if (renewsIn <= RENEWAL_MARGIN_MS) return null;
 	const protectsSchedule = Boolean(pause || scheduled) || plan.lowers;
-	const chargeNow = plan.raises && (!protectsSchedule || renewsIn > RESCHEDULE_MARGIN_MS);
+	const chargeNow = plan.raises && (ending || !protectsSchedule || renewsIn > RESCHEDULE_MARGIN_MS);
 	const target = pause ? buildPauseTarget(subscription, counts) : plan.later;
-	const needsSchedule = Boolean(pause) || plan.lowers || (plan.raises && !chargeNow);
+	const needsSchedule = !ending && (Boolean(pause) || plan.lowers || (plan.raises && !chargeNow));
 	if (scheduled && !(pause && matchesScheduledTarget(scheduled, pause.target) && changesOnlySeats(subscription, scheduled))
 		&& !isOwnSeatChange(account, subscription, scheduled)) {
 		if (!plan.raises && !needsSchedule) return { changed: false };
 		throw new PauseConflictError('The subscription has another scheduled change');
 	}
+
+	if (ending && !chargeNow) return unchanged;
 
 	const reschedule = needsSchedule && (chargeNow || !scheduled || !matchesScheduledTarget(scheduled, target));
 	const removeSchedule = Boolean(scheduled) && !needsSchedule && !chargeNow;
@@ -128,7 +133,7 @@ const syncSubscription = async (
 			key: '', checkedAt: new Date(0), targets: [...earlier, target], renewsAt,
 		} } });
 	}
-	if (pause) {
+	if (pause && !ending) {
 		const saved = await (await getDb()).collection<Workspace>('workspaces').updateOne(
 			{ _id: account.workspaceId, 'workspacePause.operationId': pause.operationId, 'workspacePause.status': 'scheduled' },
 			{ $set: { 'workspacePause.target': target } },
@@ -159,6 +164,7 @@ const syncSubscription = async (
 	const changed = chargeNow || reschedule || removeSchedule;
 	if (changed) await applyChargebeeSubscriptionMirror({ account, subscription });
 	if (problem) throw problem;
+	if (ending) return { ...unchanged, changed };
 	return { changed, ...(needsSchedule && !pause && { targets: [target], renewsAt }) };
 };
 
@@ -175,7 +181,8 @@ const loadSyncState = async (workspaceId: ObjectId) => {
  * Brings one workspace's Chargebee seat and SSO quantities in line with its current members when the counts changed
  * since the last check, the last sync did not finish, or a day has passed. Added people are charged pro rata now and
  * removed people come off at the next renewal. With a blocking seat limit the purchased seats stay as they are and only
- * SSO people are updated. A workspace nobody has joined yet keeps the subscription as staff set it up.
+ * SSO people are updated. A subscription cancelled in the app is only charged for added people; its scheduled changes
+ * stay as they are until it is kept. A workspace nobody has joined yet keeps the subscription as staff set it up.
  * @param {ObjectId} workspaceId Workspace with a linked subscription
  * @return {Promise<string>} Whether the subscription was changed, already right, or could not be synced
  */
