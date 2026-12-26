@@ -59,6 +59,12 @@ const seatCoupon = (id: string, percent: number, priceId = 'user-USD-Monthly') =
 
 const mockCoupons = (...coupons: ReturnType<typeof seatCoupon>[]) => {
 	jest.spyOn(global, 'fetch').mockImplementation(async (url) => {
+		const [, itemPriceId] = String(url).match(/\/item_prices\/(.+)$/) ?? [];
+		if (itemPriceId) {
+			return Response.json({ item_price: {
+				id: itemPriceId, status: 'active', currency_code: itemPriceId.split('-')[1], period: 1, period_unit: 'month',
+			} });
+		}
 		const coupon = coupons.find(({ id }) => String(url).endsWith(`/coupons/${id}`));
 		if (!coupon) throw new Error('Unexpected coupon request');
 		return Response.json({ coupon });
@@ -105,6 +111,9 @@ const subscription = (overrides: Record<string, unknown> = {}) => ({
 	status: 'active',
 	current_term_start: 1_800_000_000,
 	current_term_end: 1_802_592_000,
+	currency_code: 'USD',
+	billing_period: 1,
+	billing_period_unit: 'month',
 	has_scheduled_changes: false,
 	subscription_items: [
 		{ item_price_id: 'plan-USD-Monthly', item_type: 'plan', quantity: 1 },
@@ -258,6 +267,9 @@ describe('workspace pause', () => {
 
 	it('refuses to pause over another scheduled change or during offboarding', async () => {
 		mocked(client.retrieveChargebeeSubscription).mockResolvedValue(subscription({ has_scheduled_changes: true }));
+		mocked(client.retrieveChargebeeSubscriptionWithScheduledChanges).mockResolvedValue(subscription({
+			subscription_items: [{ item_price_id: 'other-plan-USD-Monthly', item_type: 'plan', quantity: 1 }],
+		}));
 		await expect(requestWorkspacePause(workspaceId, { kind: 'workspace_admin', id: userId }))
 			.rejects.toBeInstanceOf(PauseConflictError);
 
@@ -339,6 +351,19 @@ describe('workspace pause', () => {
 		});
 		expect(termKey).toBe(`resume-term:${key.slice('resume:'.length)}:${Math.floor(termEndsAt.getTime() / 1000)}`);
 		expect(workspace.workspacePause).toBeUndefined();
+	});
+
+	it('resumes on seat prices in the subscription currency and stops when none is set up', async () => {
+		workspace.workspacePause = startedPause();
+		mocked(client.retrieveChargebeeSubscription).mockResolvedValue(subscription({ subscription_items: pausedItems, currency_code: 'INR' }));
+		await expect(previewWorkspaceResume(workspaceId)).rejects.toThrow('No User seat price is set up in INR');
+
+		process.env.CHARGEBEE_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY = 'user-USD-Monthly,user-INR-Monthly';
+		mocked(client.updateChargebeeSubscriptionItems).mockResolvedValue(subscription());
+		await resumeWorkspacePause(workspaceId, { quote: await previewQuote(workspaceId) });
+
+		const [, update] = mocked(client.updateChargebeeSubscriptionItems).mock.calls[0];
+		expect(update.items).toEqual([...target, { itemPriceId: 'user-INR-Monthly', quantity: 8 }]);
 	});
 
 	it('asks for a fresh preview when a discount lapses after the preview', async () => {

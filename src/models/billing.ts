@@ -1,4 +1,5 @@
 import { ObjectId } from 'mongodb';
+import type { WorkspacePauseItem } from './workspace';
 
 export type BillingCadence = 'monthly';
 export type BillingAccountStatus = 'draft' | 'pilot' | 'active' | 'past_due' | 'cancelled';
@@ -107,6 +108,8 @@ export type BillingAccount = {
 	};
 	pastDue: boolean;
 	pastDueCheckAt?: Date | null;
+	/** Last member counts checked against Chargebee, and the item lists the app may have scheduled for the renewal at `renewsAt`. */
+	seatSync?: { key: string; checkedAt: Date; targets?: WorkspacePauseItem[][]; renewsAt?: number };
 	createdAt: Date;
 	updatedAt: Date;
 };

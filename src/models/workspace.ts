@@ -47,6 +47,8 @@ export type Workspace = {
 	workspaceUsageFreeze?: WorkspaceFreeze;
 	workspaceAccessFreeze?: WorkspaceFreeze;
 	workspacePause?: WorkspacePause;
+	/** Set while the app changes the Chargebee subscription; left behind when that change did not finish. */
+	billingSyncUntil?: Date;
 	endedAt?: Date;
 	offboarding?: {
 		hold?: boolean;

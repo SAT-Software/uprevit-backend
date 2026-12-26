@@ -291,7 +291,12 @@ export const applyChargebeeSubscriptionMirror = async ({
 			paused: await hasWorkspacePause(db, current.workspaceId, session),
 		});
 		if (invoices) update.pastDueCheckAt = resolveNextInvoiceDeadline(invoices, current.netTermDays);
-		await accounts.updateOne({ _id: current._id }, { $set: update }, { session });
+		const relinked = current.chargebee?.subscriptionId !== subscription.id;
+		await accounts.updateOne(
+			{ _id: current._id },
+			{ $set: update, ...(relinked && { $unset: { seatSync: '' as const } }) },
+			{ session },
+		);
 		await syncContractEndFromChargebee(db, session, current.workspaceId, subscription);
 		return { ...current, ...update };
 	});

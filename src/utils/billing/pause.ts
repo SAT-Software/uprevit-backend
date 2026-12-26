@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'crypto';
 import { ObjectId } from 'mongodb';
+import { BILLING_ACCOUNTS_COLLECTION, type BillingAccount } from '../../models/billing';
 import type { Workspace, WorkspacePause, WorkspacePauseItem } from '../../models/workspace';
 import {
 	getChargebeeApproverSeatAddonItemPriceIds,
@@ -12,6 +13,7 @@ import {
 	ChargebeeRequestError,
 	changeChargebeeTermEnd,
 	retrieveChargebeeCoupon,
+	retrieveChargebeeItemPrice,
 	closePendingChargebeeInvoices,
 	estimateChargebeeSubscriptionItems,
 	removeChargebeeScheduledChanges,
@@ -20,7 +22,7 @@ import {
 	updateChargebeeSubscriptionItems,
 	type ChargebeeSubscription,
 } from './chargebeeClient';
-import { getBillingAccountByWorkspaceId } from './billingAccounts';
+import { getBillingAccountByWorkspaceId, normalizeLimits } from './billingAccounts';
 import { applyChargebeeSubscriptionMirror } from './chargebeeWebhooks';
 import { endOfBillingPeriod } from './billingPeriod';
 import { isWorkspacePaused } from './enforcement';
@@ -35,13 +37,15 @@ const RESUME_RETRY_AFTER_MS = 2 * 60 * 1000;
 const SCHEDULE_CONFIRM_GRACE_MS = 2 * 60 * 1000;
 const TERM_START_TOLERANCE_MS = 60 * 1000;
 const RESUME_RENEWAL_DELAY_MS = 5 * 60 * 1000;
+const BILLING_SYNC_LEASE_MS = 5 * 60 * 1000;
+const BILLING_SYNCING = 'Billing is updating the subscription. Try again in a few minutes.';
 
 const workspaces = async () => (await getDb()).collection<Workspace>('workspaces');
 
 const seatItemPriceIds = (): Set<string> =>
 	new Set([...getChargebeeSeatAddonItemPriceIds(), ...getChargebeeApproverSeatAddonItemPriceIds()]);
 
-const requireSeatPrices = () => {
+export const requireSeatPrices = () => {
 	const full = getChargebeeSeatAddonItemPriceIds();
 	const approver = getChargebeeApproverSeatAddonItemPriceIds();
 	if (!full.length || !approver.length || full.some((id) => approver.includes(id))
@@ -53,7 +57,7 @@ const requireSeatPrices = () => {
 const isDefinitiveRejection = (error: unknown) =>
 	error instanceof ChargebeeRequestError && error.status < 500 && ![408, 409, 429].includes(error.status);
 
-const recurringItems = (subscription: ChargebeeSubscription): WorkspacePauseItem[] =>
+export const recurringItems = (subscription: ChargebeeSubscription): WorkspacePauseItem[] =>
 	(subscription.subscription_items ?? [])
 		.filter((item) => item.item_type !== 'charge')
 		.map((item) => ({
@@ -67,10 +71,101 @@ const matchesTarget = (subscription: ChargebeeSubscription, target: WorkspacePau
 	return items.length === expected.size && items.every((item) => expected.has(item.itemPriceId));
 };
 
-const matchesScheduledTarget = (subscription: ChargebeeSubscription, target: WorkspacePauseItem[]): boolean => {
+export const matchesScheduledTarget = (subscription: ChargebeeSubscription, target: WorkspacePauseItem[]): boolean => {
 	const expected = new Map(target.map((item) => [item.itemPriceId, item.quantity]));
 	return matchesTarget(subscription, target) && recurringItems(subscription).every((item) =>
 		expected.get(item.itemPriceId) === undefined || expected.get(item.itemPriceId) === item.quantity);
+};
+
+const isBillingSyncing = (workspace: Workspace): boolean =>
+	Boolean(workspace.billingSyncUntil && workspace.billingSyncUntil.getTime() > Date.now());
+
+export const claimBillingSync = async (workspaceId: ObjectId, workspace: Workspace): Promise<Date | null> => {
+	if (isBillingSyncing(workspace)) return null;
+	const until = new Date(Date.now() + BILLING_SYNC_LEASE_MS);
+	const claimed = await (await workspaces()).updateOne(
+		{
+			_id: workspaceId,
+			billingSyncUntil: workspace.billingSyncUntil ?? { $exists: false },
+			'workspacePause.operationId': workspace.workspacePause?.operationId ?? { $exists: false },
+		},
+		{ $set: { billingSyncUntil: until } },
+	);
+	return claimed.modifiedCount ? until : null;
+};
+
+export const releaseBillingSync = async (workspaceId: ObjectId, until: Date): Promise<void> => {
+	await (await workspaces()).updateOne(
+		{ _id: workspaceId, billingSyncUntil: until },
+		{ $unset: { billingSyncUntil: '' } },
+	);
+};
+
+export const isSeatLimitBlocking = (account: BillingAccount): boolean => {
+	const limits = normalizeLimits(account);
+	return limits.enabled && limits.enforcementMode === 'block';
+};
+
+/**
+ * Tells whether a change scheduled for the next renewal touches only seat and SSO quantities, leaving other items, prices
+ * and discounts alone.
+ * Chargebee drops the discounts of an item that is removed, so a missing discount is expected only then.
+ * @param {ChargebeeSubscription} current Subscription as billed now
+ * @param {ChargebeeSubscription} scheduled Subscription as it will be after the scheduled change
+ * @return {boolean} Whether nothing else changes
+ */
+export const changesOnlySeats = (current: ChargebeeSubscription, scheduled: ChargebeeSubscription): boolean => {
+	const counted = new Set([...seatItemPriceIds(), ...getChargebeeSsoAddonItemPriceIds()]);
+	const prices = new Map(current.subscription_items?.map((item) => [item.item_price_id, item.unit_price]));
+	const others = (subscription: ChargebeeSubscription) => JSON.stringify((subscription.subscription_items ?? [])
+		.filter((item) => item.item_type !== 'charge' && !counted.has(item.item_price_id))
+		.map((item) => [item.item_price_id, item.quantity ?? 1, item.unit_price])
+		.sort());
+	const removesItem = [...prices.keys()].some((id) => counted.has(id)
+		&& !scheduled.subscription_items?.some((item) => item.item_price_id === id));
+	const discounts = (subscription: ChargebeeSubscription) =>
+		[...(subscription.coupons ?? []).map((coupon) => coupon.coupon_id), ...(subscription.discounts ?? []).map((discount) => discount.id)];
+	return (scheduled.changes_scheduled_at ?? current.current_term_end) === current.current_term_end
+		&& others(current) === others(scheduled)
+		&& (scheduled.subscription_items ?? []).every((item) => !counted.has(item.item_price_id)
+			|| !prices.has(item.item_price_id) || prices.get(item.item_price_id) === item.unit_price)
+		&& discounts(scheduled).every((id) => discounts(current).includes(id))
+		&& (removesItem || discounts(scheduled).length === discounts(current).length);
+};
+
+export const isOwnSeatChange = (
+	account: BillingAccount,
+	current: ChargebeeSubscription,
+	scheduled: ChargebeeSubscription,
+): boolean => changesOnlySeats(current, scheduled)
+	&& account.seatSync?.renewsAt === current.current_term_end
+	&& Boolean(account.seatSync?.targets?.some((target) => matchesScheduledTarget(scheduled, target)));
+
+/**
+ * Picks the configured item price that matches the subscription's own currency and billing period.
+ * @param {string[]} itemPriceIds Configured item price ids
+ * @param {ChargebeeSubscription} subscription Subscription the item is added to
+ * @param {string} label Item name for the error
+ * @return {Promise<string>} Matching item price id
+ */
+export const findSubscriptionItemPriceId = async (
+	itemPriceIds: string[],
+	subscription: ChargebeeSubscription,
+	label: string,
+): Promise<string> => {
+	for (const itemPriceId of itemPriceIds) {
+		const price = await retrieveChargebeeItemPrice(itemPriceId).catch((error) => {
+			if (error instanceof ChargebeeRequestError && error.status === 404) return null;
+			throw error;
+		});
+		if (price?.status === 'active' && price.currency_code === subscription.currency_code
+			&& price.period === subscription.billing_period && price.period_unit === subscription.billing_period_unit) {
+			return itemPriceId;
+		}
+	}
+	throw new PauseConflictError(
+		`No ${label} price is set up in ${subscription.currency_code ?? 'the subscription currency'}. Contact Uprevit support.`,
+	);
 };
 
 const hasStarted = (subscription: ChargebeeSubscription, pause: WorkspacePause): boolean =>
@@ -95,6 +190,7 @@ const pauseGuard = (workspace: Workspace) => ({
 	deletionJobId: { $exists: false },
 	endedAt: { $exists: false },
 	contractUpdatedAt: workspace.contractUpdatedAt ?? { $exists: false },
+	billingSyncUntil: workspace.billingSyncUntil ?? { $exists: false },
 	'workspaceAccessFreeze.enabled': workspace.workspaceAccessFreeze?.enabled ?? { $exists: false },
 	'workspaceUsageFreeze.enabled': workspace.workspaceUsageFreeze?.enabled ?? { $exists: false },
 });
@@ -102,6 +198,7 @@ const pauseGuard = (workspace: Workspace) => ({
 const loadPauseContext = async (workspaceId: ObjectId) => {
 	const workspace = await (await workspaces()).findOne({ _id: workspaceId });
 	if (!workspace) throw new PauseConflictError('Workspace not found');
+	if (isBillingSyncing(workspace)) throw new PauseConflictError(BILLING_SYNCING);
 	const account = await getBillingAccountByWorkspaceId(workspaceId);
 	const subscriptionId = account?.chargebee?.subscriptionId?.trim();
 	if (!account || !subscriptionId) throw new PauseConflictError('Workspace has no linked subscription');
@@ -111,12 +208,13 @@ const loadPauseContext = async (workspaceId: ObjectId) => {
 	return { workspace, account, subscriptionId };
 };
 
-const findScheduledChange = async (pause: WorkspacePause): Promise<'started' | 'none' | 'pause' | 'other'> => {
+const findScheduledChange = async (pause: WorkspacePause): Promise<'started' | 'none' | 'pause' | 'edited' | 'other'> => {
 	const current = await retrieveChargebeeSubscription(pause.subscriptionId);
 	if (hasStarted(current, pause)) return 'started';
 	if (!current.has_scheduled_changes) return 'none';
 	const scheduled = await retrieveChargebeeSubscriptionWithScheduledChanges(pause.subscriptionId);
-	return matchesScheduledTarget(scheduled, pause.target) ? 'pause' : 'other';
+	if (!matchesScheduledTarget(scheduled, pause.target)) return 'other';
+	return changesOnlySeats(current, scheduled) ? 'pause' : 'edited';
 };
 
 const confirmPause = async (workspaceId: ObjectId, operationId: string): Promise<void> => {
@@ -129,12 +227,13 @@ const confirmPause = async (workspaceId: ObjectId, operationId: string): Promise
 const isAwaitingConfirmation = (pause: WorkspacePause, now = Date.now()): boolean =>
 	!pause.confirmedAt && now - pause.requestedAt.getTime() < SCHEDULE_CONFIRM_GRACE_MS;
 
-const clearScheduledPause = async (workspaceId: ObjectId, operationId?: string, beforeStart = true): Promise<boolean> => {
+const clearScheduledPause = async (workspaceId: ObjectId, operationId?: string, beforeStart = true, lease?: Date): Promise<boolean> => {
 	const result = await (await workspaces()).updateOne(
 		{
 			_id: workspaceId,
 			'workspacePause.operationId': operationId,
 			'workspacePause.status': 'scheduled',
+			billingSyncUntil: lease ?? { $exists: false },
 			...(beforeStart ? { 'workspacePause.startsAt': { $gt: new Date(Date.now() + TERM_START_TOLERANCE_MS) } } : {}),
 		},
 		{ $unset: { workspacePause: '' } },
@@ -145,6 +244,7 @@ const clearScheduledPause = async (workspaceId: ObjectId, operationId?: string, 
 export const requestWorkspacePause = async (workspaceId: ObjectId, actor: PauseActor): Promise<Workspace> => {
 	const { workspace, account, subscriptionId } = await loadPauseContext(workspaceId);
 	if (workspace.workspacePause) throw new PauseConflictError('A pause is already scheduled or active');
+	if (workspace.billingSyncUntil) throw new PauseConflictError(BILLING_SYNCING);
 	const blocker = pauseBlocker(workspace);
 	if (blocker) throw new PauseConflictError(blocker);
 	requireSeatPrices();
@@ -153,7 +253,9 @@ export const requestWorkspacePause = async (workspaceId: ObjectId, actor: PauseA
 	if (subscription.status !== 'active' || !subscription.current_term_end) {
 		throw new PauseConflictError('Only an active subscription can be paused');
 	}
-	if (subscription.has_scheduled_changes) {
+	if (subscription.has_scheduled_changes && !isOwnSeatChange(
+		account, subscription, await retrieveChargebeeSubscriptionWithScheduledChanges(subscriptionId),
+	)) {
 		throw new PauseConflictError('The subscription already has a scheduled change. Contact Uprevit support.');
 	}
 	const ssoItems = recurringItems(subscription).filter((item) => getChargebeeSsoAddonItemPriceIds().includes(item.itemPriceId));
@@ -180,6 +282,10 @@ export const requestWorkspacePause = async (workspaceId: ObjectId, actor: PauseA
 		operationId: randomUUID(),
 		updatedAt: now,
 	};
+	await (await getDb()).collection<BillingAccount>(BILLING_ACCOUNTS_COLLECTION).updateOne(
+		{ workspaceId, seatSync: { $exists: true } },
+		{ $set: { 'seatSync.checkedAt': new Date(0) } },
+	);
 	const claimed = await (await workspaces()).findOneAndUpdate(
 		{ _id: workspaceId, workspacePause: { $exists: false }, ...pauseGuard(workspace) },
 		{ $set: { workspacePause: pause } },
@@ -217,16 +323,26 @@ export const cancelWorkspacePause = async (workspaceId: ObjectId): Promise<void>
 	if (pause.startsAt.getTime() <= Date.now() + TERM_START_TOLERANCE_MS) {
 		throw new PauseConflictError('The pause starts within a minute. Resume it once it has started.');
 	}
+	const lease = workspace.billingSyncUntil ? null : await claimBillingSync(workspaceId, workspace);
+	if (!lease) throw new PauseConflictError(BILLING_SYNCING);
+	try {
+		await cancelScheduledPause(workspaceId, pause, lease);
+	} finally {
+		await releaseBillingSync(workspaceId, lease);
+	}
+};
+
+const cancelScheduledPause = async (workspaceId: ObjectId, pause: WorkspacePause, lease: Date): Promise<void> => {
 	const scheduled = await findScheduledChange(pause);
 	if (scheduled === 'started') throw new PauseConflictError('The pause has already started. Resume it instead.');
 	if (scheduled === 'none' && isAwaitingConfirmation(pause)) {
 		throw new PauseConflictError('The pause is still being scheduled. Try again in a minute.');
 	}
-	if (scheduled === 'other') {
+	if (scheduled === 'other' || scheduled === 'edited') {
 		throw new PauseConflictError('The subscription has a different scheduled change. Contact Uprevit support.');
 	}
 	if (scheduled === 'pause') await removeChargebeeScheduledChanges(pause.subscriptionId);
-	if (!await clearScheduledPause(workspaceId, pause.operationId, scheduled !== 'pause')) {
+	if (!await clearScheduledPause(workspaceId, pause.operationId, scheduled !== 'pause', lease)) {
 		throw new PauseConflictError('The pause has already started. Resume it instead.');
 	}
 };
@@ -234,13 +350,20 @@ export const cancelWorkspacePause = async (workspaceId: ObjectId): Promise<void>
 const buildResumeItems = async (workspaceId: ObjectId, subscription: ChargebeeSubscription): Promise<WorkspacePauseItem[]> => {
 	requireSeatPrices();
 	const counts = await countActiveSeatsByClass(workspaceId);
-	const [userItemPriceId] = getChargebeeSeatAddonItemPriceIds();
-	const [approverItemPriceId] = getChargebeeApproverSeatAddonItemPriceIds();
-	return [
-		...buildPauseTarget(subscription, counts),
-		...(userItemPriceId && counts.full > 0 ? [{ itemPriceId: userItemPriceId, quantity: counts.full }] : []),
-		...(approverItemPriceId && counts.approver > 0 ? [{ itemPriceId: approverItemPriceId, quantity: counts.approver }] : []),
-	];
+	const items = buildPauseTarget(subscription, counts);
+	if (counts.full > 0) {
+		items.push({
+			itemPriceId: await findSubscriptionItemPriceId(getChargebeeSeatAddonItemPriceIds(), subscription, 'User seat'),
+			quantity: counts.full,
+		});
+	}
+	if (counts.approver > 0) {
+		items.push({
+			itemPriceId: await findSubscriptionItemPriceId(getChargebeeApproverSeatAddonItemPriceIds(), subscription, 'Approver seat'),
+			quantity: counts.approver,
+		});
+	}
+	return items;
 };
 
 const assertResumable = async (workspace: Workspace): Promise<{ pause: WorkspacePause; subscription?: ChargebeeSubscription }> => {
@@ -303,7 +426,7 @@ export const previewWorkspaceResume = async (workspaceId: ObjectId) => {
 		if (isPendingInvoiceError(error)) return null;
 		throw error;
 	});
-	const seats = new Map(items.map((item) => [item.itemPriceId, item.quantity ?? 0]));
+	const seatsFor = (itemPriceIds: string[]) => items.find((item) => itemPriceIds.includes(item.itemPriceId))?.quantity ?? 0;
 	return {
 		currencyCode: estimate?.invoice_estimate?.currency_code ?? null,
 		amountDue: estimate ? estimate.invoice_estimate?.amount_due ?? 0 : null,
@@ -314,8 +437,8 @@ export const previewWorkspaceResume = async (workspaceId: ObjectId) => {
 		quote: resumeQuote(items, coupons.apply),
 		nextBillingAt: new Date(endOfBillingPeriod(new Date(Date.now() + RESUME_RENEWAL_DELAY_MS), 'monthly').getTime() + 1).toISOString(),
 		seats: {
-			full: seats.get(getChargebeeSeatAddonItemPriceIds()[0] ?? '') ?? 0,
-			approver: seats.get(getChargebeeApproverSeatAddonItemPriceIds()[0] ?? '') ?? 0,
+			full: seatsFor(getChargebeeSeatAddonItemPriceIds()),
+			approver: seatsFor(getChargebeeApproverSeatAddonItemPriceIds()),
 		},
 	};
 };

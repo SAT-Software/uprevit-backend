@@ -114,8 +114,11 @@ export type ChargebeeSubscription = {
 	next_billing_at?: number;
 	cancelled_at?: number;
 	due_invoices_count?: number;
+	currency_code?: string;
 	has_scheduled_changes?: boolean;
+	changes_scheduled_at?: number;
 	coupons?: Array<{ coupon_id: string; apply_till?: number }>;
+	discounts?: Array<{ id: string }>;
 	resource_version?: number;
 	subscription_items?: ChargebeeSubscriptionItem[];
 };
@@ -367,6 +370,23 @@ export const retrieveChargebeeCoupon = async (couponId: string) => {
 		id: coupon.id, status: coupon.status,
 		discounts: Object.fromEntries(priceIds.map((id) => [id, percent])),
 	};
+};
+
+type ChargebeeItemPrice = {
+	id: string;
+	status: string;
+	currency_code: string;
+	period?: number;
+	period_unit?: string;
+};
+
+export const retrieveChargebeeItemPrice = async (itemPriceId: string): Promise<ChargebeeItemPrice> => {
+	const result = await chargebeeRequest<ChargebeeEntityResponse<ChargebeeItemPrice>>({
+		method: 'GET',
+		path: `/item_prices/${encodeURIComponent(itemPriceId)}`,
+	});
+
+	return result.item_price;
 };
 
 export const retrieveChargebeeSubscriptionWithScheduledChanges = async (
