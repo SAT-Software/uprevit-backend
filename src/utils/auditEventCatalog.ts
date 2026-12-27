@@ -263,6 +263,11 @@ const summaryBuilders: Record<string, SummaryBuilder> = {
 		const name = pickText(meta, ['workspaceName', 'name']);
 		return `updated workspace settings${name ? ` for "${name}"` : ''}${listChangedFields(changes)}`;
 	},
+	'workspace.subscription.cancelled': ({ changes }) => {
+		const endsAt = pickChangeText(changes, ['subscription_ends_at'], 'to');
+		return `cancelled the subscription${endsAt ? `, ending ${endsAt.slice(0, 10)}` : ''}`;
+	},
+	'workspace.subscription.kept': () => 'kept the subscription',
 	'member.created': ({ meta }) => `added ${pickText(meta, ['memberName', 'memberEmail']) ?? 'a member'} to the workspace`,
 	'member.invited': ({ meta }) => `invited ${pickText(meta, ['memberName', 'memberEmail']) ?? 'a member'} to the workspace`,
 	'member.reactivated': ({ meta }) => `re-invited ${pickText(meta, ['memberName', 'memberEmail']) ?? 'a member'} to the workspace`,

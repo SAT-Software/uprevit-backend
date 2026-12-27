@@ -113,6 +113,8 @@ export type ChargebeeSubscription = {
 	current_term_end?: number;
 	next_billing_at?: number;
 	cancelled_at?: number;
+	cancel_schedule_created_at?: number;
+	remaining_billing_cycles?: number;
 	due_invoices_count?: number;
 	currency_code?: string;
 	has_scheduled_changes?: boolean;
@@ -404,6 +406,29 @@ export const removeChargebeeScheduledChanges = async (subscriptionId: string): P
 	const result = await chargebeeRequest<ChargebeeEntityResponse<ChargebeeSubscription>>({
 		method: 'POST',
 		path: `/subscriptions/${encodeURIComponent(subscriptionId)}/remove_scheduled_changes`,
+	});
+
+	return result.subscription;
+};
+
+export const cancelChargebeeSubscriptionAtTermEnd = async (subscriptionId: string): Promise<ChargebeeSubscription> => {
+	const result = await chargebeeRequest<ChargebeeEntityResponse<ChargebeeSubscription>>({
+		method: 'POST',
+		path: `/subscriptions/${encodeURIComponent(subscriptionId)}/cancel_for_items`,
+		body: { cancel_option: 'end_of_term' },
+	});
+
+	return result.subscription;
+};
+
+export const removeChargebeeScheduledCancellation = async (
+	subscriptionId: string,
+	billingCycles?: number,
+): Promise<ChargebeeSubscription> => {
+	const result = await chargebeeRequest<ChargebeeEntityResponse<ChargebeeSubscription>>({
+		method: 'POST',
+		path: `/subscriptions/${encodeURIComponent(subscriptionId)}/remove_scheduled_cancellation`,
+		body: { billing_cycles: billingCycles },
 	});
 
 	return result.subscription;
