@@ -225,7 +225,7 @@ const notifyReady = async (job: ExportJobDocument, expiresAt: Date) => {
 	const workspaceName = await getExportWorkspaceName(job.workspaceId);
 	const link = state.requestedBy === 'platform_admin'
 		? `/platform-admin/workspaces/${job.workspaceId.toString()}?tab=offboarding`
-		: '/settings?tab=workspace';
+		: '/settings?tab=advanced';
 	await sendEmail({
 		to: state.notifyEmail,
 		subject: `Workspace export ready: ${workspaceName}`,
