@@ -74,7 +74,7 @@ export const createBillingAccountForWorkspace = async (
 		limits: { ...DEFAULT_LIMITS },
 		billingCadence: 'monthly',
 		currency: 'USD',
-		netTermDays: 30,
+		netTermDays: 15,
 		paymentMode: 'offline_wire',
 		periodStart,
 		periodEnd,
