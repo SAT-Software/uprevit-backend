@@ -5,6 +5,11 @@ import type { User } from './user';
 
 export type ProductStatus = 'draft' | 'submitted' | 'in_review' | 'released' | 'obsolete';
 
+export type ProductStageRef = {
+	id: string;
+	name: string;
+};
+
 export type ProductTeamMember = {
 	_id: ObjectId;
 	name: string;
@@ -29,6 +34,7 @@ export type ProductData ={
 			target_date?: Date | null;
 			actual_completion_date?: Date | null;
 			status: ProductStatus;
+			stage?: ProductStageRef | null;
 			complete_count?: number;
 			owner_user_id?: ObjectId;
 			contributor_user_ids?: ObjectId[];
@@ -169,6 +175,7 @@ export type Product = {
 	target_date?: Date | null;
 	actual_completion_date?: Date | null;
 	status: ProductStatus;
+	stage?: ProductStageRef;
 	product_lineage_id?: ObjectId;
 	is_archived?: boolean;
 	archived_at?: Date;

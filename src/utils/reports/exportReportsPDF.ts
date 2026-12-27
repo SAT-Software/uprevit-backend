@@ -9,6 +9,7 @@ interface ProductForExport {
 	product_plan_number: string;
 	product_description?: string;
 	status: string;
+	stage?: { name?: string };
 	target_date?: Date | null;
 	version: number;
 	product_information?: {
@@ -64,13 +65,14 @@ export async function generateReportsPDFExport(products: ProductForExport[], con
 		layout.table(
 			[
 				{ label: 'Product', weight: 0.17 },
-				{ label: 'Description', weight: 0.17, maxLines: 3 },
+				{ label: 'Description', weight: 0.14, maxLines: 3 },
 				{ label: 'Status', weight: 0.08 },
+				{ label: 'Stage', weight: 0.08 },
 				{ label: 'Version', weight: 0.06, align: 'right' },
 				{ label: 'Target date', weight: 0.09 },
 				{ label: 'Market geography', weight: 0.1 },
 				{ label: 'Class of device', weight: 0.08 },
-				{ label: 'Basic UDI-DI', weight: 0.16 },
+				{ label: 'Basic UDI-DI', weight: 0.11 },
 				{ label: 'Sections done', weight: 0.07, align: 'right' },
 			],
 			products.map((product) => {
@@ -79,6 +81,7 @@ export async function generateReportsPDFExport(products: ProductForExport[], con
 					{ text: product.product_name, subtext: product.product_plan_number, format: { bold: true } },
 					{ text: product.product_description, muted: true },
 					product.status ? { pill: { text: statusLabel(product.status), tone: statusTone(product.status) } } : {},
+					{ text: product.stage?.name },
 					{ text: product.version ? `v${product.version}` : '' },
 					{ text: formatExportDate(product.target_date) },
 					{ text: info?.market_geography },

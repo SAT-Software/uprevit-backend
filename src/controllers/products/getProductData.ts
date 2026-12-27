@@ -211,6 +211,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 				target_date: product.target_date ?? null,
 				actual_completion_date: product.actual_completion_date ?? null,
 				status: product.status,
+				stage: product.stage ?? null,
 				complete_count: product.complete_count,
 				owner_user_id: product.owner_user_id,
 				contributor_user_ids: product.contributor_user_ids ?? [],

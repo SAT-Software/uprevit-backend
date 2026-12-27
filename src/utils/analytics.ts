@@ -1,6 +1,7 @@
 import { Db, Document, ObjectId } from 'mongodb';
 import { AUDIT_LOG_V2_COLLECTION } from '../models/auditLogV2';
 import { ACTIVE_WORKFLOW_STATUSES, UNDECIDED_DECISIONS, WORKFLOWS_COLLECTION } from '../models/workflow';
+import type { Workspace } from '../models/workspace';
 import { COMPLETION_TABS } from './productLifecycle';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -11,8 +12,9 @@ const PRODUCT_CREATION_EVENT_KEYS = ['product.created', 'product.version.created
 export const PIPELINE_STATUSES = ['draft', 'submitted', 'in_review', 'released'] as const;
 const ACTIVE_STATUSES = ['draft', 'submitted', 'in_review'];
 
-export const ANALYTICS_METRICS = ['status', 'due', 'overdue', 'in_progress', 'created', 'released', 'approver', 'tab'] as const;
+export const ANALYTICS_METRICS = ['status', 'due', 'overdue', 'in_progress', 'created', 'released', 'approver', 'tab', 'stage'] as const;
 export type AnalyticsMetric = typeof ANALYTICS_METRICS[number];
+export const NO_STAGE = 'none';
 
 export type AnalyticsFilters = {
 	workspaceId: ObjectId;
@@ -168,7 +170,7 @@ export const getAnalytics = async (db: Db, filters: AnalyticsFilters) => {
 
 	const previousFrom = new Date(filters.from.getTime() - (filters.to.getTime() - filters.from.getTime()));
 
-	const [current, released, created, assignments, releasedPrevious] = await Promise.all([
+	const [current, released, created, assignments, releasedPrevious, workspace] = await Promise.all([
 		products
 			.find(currentMatch(filters), {
 				projection: {
@@ -176,6 +178,7 @@ export const getAnalytics = async (db: Db, filters: AnalyticsFilters) => {
 					target_date: 1,
 					department_id: 1,
 					product_lineage_id: 1,
+					'stage.id': 1,
 					...Object.fromEntries(COMPLETION_TABS.map((tab) => [`${tab}.tab_completed`, 1])),
 				},
 			})
@@ -186,6 +189,7 @@ export const getAnalytics = async (db: Db, filters: AnalyticsFilters) => {
 		createdProductIds(db, filters, filters.from, filters.to),
 		pendingAssignments(db, filters.workspaceId),
 		products.countDocuments(releasedMatch(filters, previousFrom, filters.from)),
+		db.collection<Workspace>('workspaces').findOne({ _id: filters.workspaceId }, { projection: { productStages: 1 } }),
 	]);
 
 	const scopedIds = new Set(current.map((product) => String(product._id)));
@@ -250,6 +254,15 @@ export const getAnalytics = async (db: Db, filters: AnalyticsFilters) => {
 		})
 		.sort((a, b) => b.total - a.total);
 
+	const stages = workspace?.productStages ?? [];
+	const stageCounts = new Map<string, number>();
+	for (const product of current) {
+		const id = product.stage?.id;
+		if (id) stageCounts.set(id, (stageCounts.get(id) ?? 0) + 1);
+	}
+	const stageRows = stages.map((stage) => ({ stage_id: stage.id, name: stage.name, color: stage.color, count: stageCounts.get(stage.id) ?? 0 }));
+	const withoutStage = current.length - stageRows.reduce((sum, row) => sum + row.count, 0);
+
 	const drafts = current.filter((product) => product.status === 'draft');
 	const monthOf = (date: Date) => toDay(date).slice(0, 7);
 
@@ -287,6 +300,7 @@ export const getAnalytics = async (db: Db, filters: AnalyticsFilters) => {
 		})),
 		draft_count: drafts.length,
 		departments: departmentRows,
+		stages: [...stageRows, { stage_id: NO_STAGE, name: 'No stage', color: null, count: withoutStage }],
 	};
 };
 
@@ -328,6 +342,12 @@ export const buildDrillDownMatch = async (
 		const assignments = await pendingAssignments(db, filters.workspaceId);
 		const ids = assignments.filter((assignment) => String(assignment.userId) === value).flatMap((a) => a.productIds);
 		return { ...scopeMatch(filters), _id: { $in: ids } };
+	}
+	case 'stage': {
+		if (!value) return null;
+		if (value !== NO_STAGE) return { ...currentMatch(filters), 'stage.id': value };
+		const workspace = await db.collection<Workspace>('workspaces').findOne({ _id: filters.workspaceId }, { projection: { productStages: 1 } });
+		return { ...currentMatch(filters), 'stage.id': { $nin: (workspace?.productStages ?? []).map((stage) => stage.id) } };
 	}
 	case 'tab':
 		return COMPLETION_TABS.includes(value as typeof COMPLETION_TABS[number])

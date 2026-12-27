@@ -43,7 +43,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		}
 
 		// eslint-disable-next-line camelcase, no-unused-vars
-		const { released_at, obsoleted_at, legacy_release, released_by_workflow_id, active_workflow_id, content_revision, ...revisedProduct } = deepCopyWithFreshIds(currentProduct);
+		const { released_at, obsoleted_at, legacy_release, released_by_workflow_id, active_workflow_id, content_revision, stage, ...revisedProduct } = deepCopyWithFreshIds(currentProduct);
 
 		const revisedUpdatedProduct =  {...revisedProduct, product_lineage_id: productLineageFilter(currentProduct).product_lineage_id, is_latest: true, parent_id: currentProduct._id, version: currentProduct.version + 1, status: 'draft' as const, complete_count: 0, content_revision: 0, target_date: null, actual_completion_date: null, product_information: {...revisedProduct.product_information, tab_completed: false}, compliance_information: {...revisedProduct.compliance_information, tab_completed: false}, languages_information: revisedProduct.languages_information || { data: [] }, label_components: {...revisedProduct.label_components, tab_completed: false}, symbols_graphics: {...revisedProduct.symbols_graphics, tab_completed: false}, product_data: {...revisedProduct.product_data, tab_completed: false}, operational_parameters: {...revisedProduct.operational_parameters, tab_completed: false}, label_tags: {...revisedProduct.label_tags, tab_completed: false}};
 
@@ -57,14 +57,15 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			if (claimed.matchedCount === 0) throw new LifecycleConflictError(CREATE_VERSION_CONFLICT);
 			const source = await products.findOne(
 				{ _id: currentProduct._id },
-				{ projection: { owner_user_id: 1, contributor_user_ids: 1 }, session },
+				{ projection: { owner_user_id: 1, contributor_user_ids: 1, stage: 1 }, session },
 			);
 			if (!source || !canEditProduct(context, source)) throw new ProductAccessError(PRODUCT_EDIT_FORBIDDEN_MESSAGE);
 			revisedUpdatedProduct.owner_user_id = source.owner_user_id;
 			revisedUpdatedProduct.contributor_user_ids = source.contributor_user_ids ?? [];
-			const inserted = await products.insertOne(revisedUpdatedProduct, { session });
+			const versionToInsert: Product = { ...revisedUpdatedProduct, ...(source.stage ? { stage: source.stage } : {}) };
+			const inserted = await products.insertOne(versionToInsert, { session });
 			await moveBookmarksToVersion(txDb, currentProduct._id!, inserted.insertedId, session);
-			return inserted;
+			return { insertedId: inserted.insertedId, product: versionToInsert };
 		});
 
 		await recordAuditEvent({
@@ -96,7 +97,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 
 		return ResponseWrapper.created({
 			message: 'Product version created successfully',
-			product: revisedUpdatedProduct,
+			product: insertedProduct.product,
 		});
 	} catch (error) {
 		if (error instanceof LifecycleConflictError) return ResponseWrapper.conflict(error.message);

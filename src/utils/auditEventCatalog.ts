@@ -128,6 +128,12 @@ const summaryBuilders: Record<string, SummaryBuilder> = {
 		const number = pickText(meta, ['workflowNumber']);
 		return `released product${name ? ` "${name}"` : ''}${number ? ` through workflow ${number}` : ''}`;
 	},
+	'product.stage.changed': ({ meta, changes }) => {
+		const name = pickText(meta, ['productName', 'name']);
+		const to = pickChangeText(changes, ['stage'], 'to');
+		const product = name ? ` of "${name}"` : '';
+		return to ? `set the stage${product} to "${to}"` : `cleared the stage${product}`;
+	},
 	'product.returned_to_draft': ({ meta }) => {
 		const name = pickText(meta, ['productName', 'name']);
 		return `returned product${name ? ` "${name}"` : ''} to draft`;

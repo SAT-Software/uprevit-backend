@@ -70,6 +70,7 @@ const PRODUCT_TAB_LABELS: Record<string, string> = Object.fromEntries(
 
 const FILTER_FIELD_LABELS: Record<string, string> = {
 	status: 'Status',
+	stage: 'Stage',
 	is_archived: 'Archived',
 	is_latest: 'Latest Version',
 	product_name: 'Product Name',
