@@ -108,6 +108,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 				project_id: p.project_id,
 				project_name: projectMap.get(p.project_id?.toString()) || null,
 				status: p.status,
+				stage: p.stage ?? null,
 				is_archived: p.is_archived === true,
 				target_date: p.target_date ?? null,
 				actual_completion_date: p.actual_completion_date ?? null,

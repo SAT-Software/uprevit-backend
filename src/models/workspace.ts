@@ -42,6 +42,12 @@ export type WorkspacePause = {
 	updatedAt: Date;
 };
 
+export type ProductStage = {
+	id: string;
+	name: string;
+	color: string;
+};
+
 export type Workspace = {
 	_id?: ObjectId;
 	workspaceName: string;
@@ -79,4 +85,7 @@ export type Workspace = {
 	workflowPrefix?: string;
 	defaultWorkflowCompletionMode?: WorkflowCompletionMode;
 	supportReplayEnabled?: boolean;
+	productStages?: ProductStage[];
+	productStagesRevision?: number;
+	productStagesTouchCount?: number;
 };

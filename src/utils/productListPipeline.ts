@@ -36,6 +36,7 @@ export const PRODUCT_ACTIVE_FILTER_FIELDS: Record<string, ListFilterField> = {
 	project_name: { path: 'project_name', type: 'text' },
 	department_name: { path: 'department_name', type: 'text' },
 	status: { path: 'status', type: 'text' },
+	stage: { path: 'stage.name', type: 'text' },
 	version: { path: 'version', type: 'number' },
 	complete_count: { path: 'complete_count', type: 'number' },
 	progress: { path: 'complete_count', type: 'number' },

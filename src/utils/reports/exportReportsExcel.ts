@@ -9,6 +9,7 @@ interface ProductForExport {
 	product_plan_number: string;
 	product_description?: string;
 	status: string;
+	stage?: { name?: string };
 	target_date?: Date | null;
 	version: number;
 	department_id?: any;
@@ -156,6 +157,7 @@ export async function generateReportsExcelExport(products: ProductForExport[], c
 			{ header: 'Description', key: 'product_description', width: 50 },
 			{ header: 'Plan number', key: 'product_plan_number', width: 16 },
 			{ header: 'Status', key: 'status', width: 13 },
+			{ header: 'Stage', key: 'stage', width: 18 },
 			{ header: 'Version', key: 'version', width: 9 },
 			{ header: 'Target date', key: 'target_date', width: 14 },
 			{ header: 'Market geography', key: 'market_geography', width: 20 },
@@ -177,6 +179,7 @@ export async function generateReportsExcelExport(products: ProductForExport[], c
 				product_name: product.product_name || '',
 				product_plan_number: product.product_plan_number || '',
 				status: statusLabel(product.status),
+				stage: product.stage?.name || '',
 				version: product.version ?? '',
 				target_date: targetDate && !Number.isNaN(targetDate.getTime()) ? targetDate : '',
 				market_geography: info?.market_geography || '',

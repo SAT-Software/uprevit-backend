@@ -240,6 +240,7 @@ export async function generateProductPDFExport(productData: Product, workspaceNa
 			["Product description", productData.product_description],
 			["Product plan number", productData.product_plan_number],
 			["Status", statusLabel(productData.status)],
+			["Stage", productData.stage?.name],
 			["Version", productData.version],
 			["Target date", formatExportDate(productData.target_date)],
 			["Market geography", info?.market_geography],

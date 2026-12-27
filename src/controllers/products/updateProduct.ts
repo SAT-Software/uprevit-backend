@@ -1,7 +1,8 @@
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { getDb, withTransaction } from '../../utils/db';
 import type { Product } from '../../models/product';
-import type { AuditAction } from '../../models/auditLogV2';
+import type { AuditAction, AuditLogV2Change } from '../../models/auditLogV2';
+import type { Workspace } from '../../models/workspace';
 import { ObjectId } from 'mongodb';
 import { ResponseWrapper } from '../../utils/responseWrapper';
 import { logError } from '../../utils/logger';
@@ -22,16 +23,21 @@ import { canEditProduct, PRODUCT_EDIT_FORBIDDEN_MESSAGE, ProductAccessError, pro
 import { getMemberName, notify } from '../../utils/notifications';
 import { saveProductContent, sendChangeNotices } from '../../utils/workflowChangeNotices';
 import { WorkflowConflictError } from '../../utils/workflowLifecycle';
+import { productVersionsFilter } from '../../utils/productStages';
 import { withTelemetry } from '../../utils/telemetry';
 
-const ACTIONS = ['update-product', 'submit', 'return-to-draft', 'archive', 'restore', 'update-status'] as const;
+const ACTIONS = ['update-product', 'submit', 'return-to-draft', 'archive', 'restore', 'set-stage', 'update-status'] as const;
 type Action = Exclude<typeof ACTIONS[number], 'update-status'>;
 
 const PRODUCT_FIELDS = ['product_name', 'product_description', 'target_date', 'actual_completion_date'] as const;
 
 const IN_REVIEW_MESSAGE = 'This version is in review. Its status cannot change until its workflow ends.';
 
-type AuditInfo = { eventKey: string; action: AuditAction; changedPaths: string[] };
+type AuditInfo = { eventKey: string; action: AuditAction; changedPaths: string[]; changes?: AuditLogV2Change[] };
+
+const STAGE_GONE_MESSAGE = 'This stage no longer exists. Reload and try again.';
+
+const STAGE_LATEST_ONLY_MESSAGE = 'Set the stage on the latest version of this product.';
 
 /**
  * Maps the legacy `update-status` payload to a lifecycle action.
@@ -65,7 +71,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 
 		const input = JSON.parse(event.body);
 		if (!ACTIONS.includes(input.action)) return ResponseWrapper.badRequest(`Invalid action. Must be one of: ${ACTIONS.join(', ')}`);
-		if ((input.action === 'update-product' || input.action === 'update-status') && !input.data) {
+		if ((input.action === 'update-product' || input.action === 'update-status' || input.action === 'set-stage') && !input.data) {
 			return ResponseWrapper.badRequest('data field is required');
 		}
 
@@ -87,7 +93,7 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 
 		if (existingProduct.is_archived && action !== 'restore') return ResponseWrapper.conflict(ARCHIVED_PRODUCT_MESSAGE);
 
-		if (existingProduct.status === 'in_review' && action !== 'restore' && action !== 'update-product') {
+		if (existingProduct.status === 'in_review' && action !== 'restore' && action !== 'update-product' && action !== 'set-stage') {
 			return ResponseWrapper.conflict(IN_REVIEW_MESSAGE);
 		}
 
@@ -164,6 +170,52 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			break;
 		}
 
+		case 'set-stage': {
+			const { stageId } = input.data;
+			if (stageId !== null && (typeof stageId !== 'string' || !stageId)) return ResponseWrapper.badRequest('stageId must be a stage id or null');
+			if (!existingProduct.is_latest) return ResponseWrapper.conflict(STAGE_LATEST_ONLY_MESSAGE);
+			if ((existingProduct.stage?.id ?? null) === stageId) {
+				return ResponseWrapper.success({ message: 'Product updated successfully', action, product: existingProduct });
+			}
+
+			const changed = await withTransaction(async (txDb, session) => {
+				let stage: { id: string; name: string } | null = null;
+				if (stageId) {
+					const workspace = await txDb.collection<Workspace>('workspaces').findOneAndUpdate(
+						{ '_id': context.workspaceId, 'productStages.id': stageId },
+						{ $inc: { productStagesTouchCount: 1 } },
+						{ projection: { productStages: 1 }, returnDocument: 'after', session },
+					);
+					const found = workspace?.productStages?.find((item) => item.id === stageId);
+					if (!found) throw new LifecycleConflictError(STAGE_GONE_MESSAGE);
+					stage = { id: found.id, name: found.name };
+				}
+				const before = await txDb.collection<Product>('products').findOneAndUpdate(
+					{ ...productFilter, ...editorFilter, ...notArchivedFilter, is_latest: true },
+					stage ? { $set: { stage } } : { $unset: { stage: '' } },
+					{ projection: { stage: 1 }, returnDocument: 'before', session },
+				);
+				if (!before) return null;
+				await txDb.collection<Product>('products').updateMany(
+					productVersionsFilter(existingProduct),
+					stage ? { $set: { stage } } : { $unset: { stage: '' } },
+					{ session },
+				);
+				if ((before.stage?.id ?? null) === stageId) return 'unchanged';
+				return { from: before.stage?.name ?? null, to: stage?.name ?? null };
+			});
+			if (changed === 'unchanged') {
+				return ResponseWrapper.success({ message: 'Product updated successfully', action, product: await products.findOne(productFilter) });
+			}
+			if (!changed) {
+				if (await accessLost()) return ResponseWrapper.forbidden(PRODUCT_EDIT_FORBIDDEN_MESSAGE);
+				const current = await products.findOne(productFilter, { projection: { is_latest: 1 } });
+				return ResponseWrapper.conflict(current?.is_latest ? ARCHIVED_PRODUCT_MESSAGE : STAGE_LATEST_ONLY_MESSAGE);
+			}
+			audit = { eventKey: 'product.stage.changed', action: 'update', changedPaths: ['stage'], changes: [{ path: 'stage', ...changed }] };
+			break;
+		}
+
 		case 'archive':
 			await withTransaction(async (txDb, session) => {
 				const lineage = txDb.collection<Product>('products');
@@ -194,12 +246,13 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			entity: { type: 'product', id: productId },
 			action: audit.action,
 			eventKey: audit.eventKey,
-			visibility: action === 'update-product' ? 'all' : 'admin',
+			visibility: action === 'update-product' || action === 'set-stage' ? 'all' : 'admin',
 			where: { module: 'products' },
 			auth: auth.payload,
 			before: existingProduct as unknown as Record<string, unknown>,
 			after: (updatedProduct ?? existingProduct) as unknown as Record<string, unknown>,
 			changedPaths: audit.changedPaths,
+			changes: audit.changes,
 			meta: {
 				productName: updatedProduct?.product_name ?? existingProduct.product_name,
 			},

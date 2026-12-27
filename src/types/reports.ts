@@ -124,6 +124,7 @@ export const REPORT_SECTIONS: Record<string, ReportSection> = {
 			project_manager: text,
 			project_is_archived: { type: 'boolean' },
 			status: { type: 'option', options: ['draft', 'submitted', 'in_review', 'released', 'obsolete'] },
+			stage: { type: 'text', path: 'stage.name' },
 			version: { type: 'number' },
 			is_latest: { type: 'boolean' },
 			is_archived: { type: 'boolean' },

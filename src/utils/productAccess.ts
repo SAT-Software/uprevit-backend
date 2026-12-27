@@ -51,6 +51,7 @@ export type ProductCapabilities = {
 	canMarkTabIncomplete: boolean;
 	canArchive: boolean;
 	canCreateVersion: boolean;
+	canSetStage: boolean;
 	lockedReason: string | null;
 };
 
@@ -85,6 +86,7 @@ export const getProductCapabilities = (actor: CapabilityActor, product: Capabili
 		canMarkTabIncomplete: canEdit && product.status === 'draft',
 		canArchive: isAdmin && !product.is_archived && product.status !== 'in_review',
 		canCreateVersion: isEditor && role !== 'viewer' && canCreateVersion(product),
+		canSetStage: isEditor && role !== 'viewer' && !product.is_archived && Boolean(product.is_latest),
 		lockedReason,
 	};
 };
