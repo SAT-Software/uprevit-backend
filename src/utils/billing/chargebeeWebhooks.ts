@@ -139,6 +139,13 @@ export const resolveSubscriptionSeatQuantity = (
 	return fallbackSeats;
 };
 
+export const purchasedSeatCounts = (subscription: ChargebeeSubscription) => {
+	const quantity = (ids: string[]) => subscriptionItems(subscription)
+		.filter((item) => ids.includes(item.item_price_id))
+		.reduce((total, item) => total + (item.quantity ?? 0), 0);
+	return { full: quantity(getChargebeeSeatAddonItemPriceIds()), approver: quantity(getChargebeeApproverSeatAddonItemPriceIds()) };
+};
+
 export const isStaleChargebeeSubscriptionEvent = (
 	account: BillingAccount,
 	subscription: ChargebeeSubscription,
@@ -318,7 +325,16 @@ const markWorkspacePauseStarted = async (
 	subscription: ChargebeeSubscription,
 ): Promise<void> => {
 	const termStart = unixToDate(subscription.current_term_start);
-	if (!termStart || subscription.has_scheduled_changes) return;
+	if (!termStart) return;
+	if (subscription.has_scheduled_changes) {
+		await db.collection<Workspace>('workspaces').updateOne({
+			_id: workspaceId,
+			'workspacePause.status': 'scheduled',
+			'workspacePause.subscriptionId': subscription.id,
+			'workspacePause.startsAt': { $gt: termStart },
+		}, { $set: { 'workspacePause.purchasedSeats': purchasedSeatCounts(subscription) } }, { session });
+		return;
+	}
 	const seatItemPriceIds = [...getChargebeeSeatAddonItemPriceIds(), ...getChargebeeApproverSeatAddonItemPriceIds()];
 	if (hasAddon(subscriptionItems(subscription), seatItemPriceIds)) return;
 	await db.collection<Workspace>('workspaces').updateOne({
