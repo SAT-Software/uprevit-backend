@@ -3,7 +3,7 @@ export const DOCUMENTATION_VIDEOS = {
 	"getting-started.welcome-dashboard": "videos/getting-started/welcome-dashboard-v2.mp4",
 	"getting-started.workspace": "videos/getting-started/workspace.mp4",
 	"product.compare-versions-redline-view":
-		"videos/product/compare-versions-redline-view-v2.mp4",
+		"videos/product/compare-versions-redline-view-v3.mp4",
 	"product.compliance-tab": "videos/product/compliance-information-v2.mp4",
 	"product.label-components": "videos/product/label-components-v2.mp4",
 	"product.label-tags": "videos/product/label-tags-v2.mp4",
