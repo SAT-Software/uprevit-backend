@@ -2845,6 +2845,32 @@ Resources:
     Metadata:
       BuildMethod: makefile
 
+  BillingInvoiceRemindersScheduledFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/billing/sendInvoiceRemindersScheduled.lambdaHandler
+      Timeout: 300
+      Environment:
+        Variables:
+          SES_DISABLE_RETRIES: "true"
+          CHARGEBEE_SITE: !Ref ChargebeeSite
+          CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - ses:SendEmail
+              Resource: !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*"
+      Events:
+        InvoiceReminderSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: cron(0 9 * * ? *)
+            Enabled: false
+    Metadata:
+      BuildMethod: makefile
+
   BillingRetryUsageEventSyncScheduledFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -3444,6 +3470,20 @@ Resources:
           Properties:
             Path: /support/config
             Method: get
+    Metadata:
+      BuildMethod: makefile
+
+  ReserveTicketNumberFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: controllers/support/reserveTicketNumber.lambdaHandler
+      Events:
+        ReserveTicketNumber:
+          Type: Api
+          Properties:
+            Path: /support/ticket-numbers
+            Method: post
     Metadata:
       BuildMethod: makefile
 

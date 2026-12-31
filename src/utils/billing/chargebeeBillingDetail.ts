@@ -16,8 +16,8 @@ import { serializeBillingAccount, serializeWorkspaceBillingPreview } from './ser
 const SECONDS_PER_DAY = 86_400;
 
 // Offline invoices stay payment_due forever and Chargebee does not know our net terms, so use the later deadline.
-const invoiceDeadlineMs = (invoice: ChargebeeInvoice, netTermDays: number): number | null => {
-	if (invoice.status === 'voided' || (invoice.amount_due ?? 0) <= 0) return null;
+export const invoiceDeadlineMs = (invoice: ChargebeeInvoice, netTermDays: number): number | null => {
+	if (['voided', 'paid', 'pending'].includes(invoice.status) || (invoice.amount_due ?? 0) <= 0) return null;
 	return Math.max(invoice.due_date ?? 0, (invoice.date ?? 0) + netTermDays * SECONDS_PER_DAY) * 1000;
 };
 

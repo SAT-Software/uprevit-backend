@@ -4,6 +4,7 @@ Customers send feedback from **Send feedback** in the app sidebar and the docs s
 
 How it fits together:
 
+- **Ticket numbers.** Before starting a conversation, the app reserves a number such as `CS00000123` from `POST /support/ticket-numbers`. MongoDB stores only the atomic sequence, not the ticket or its contents. Failed sends can leave gaps. Search the first message in PostHog Support for the number. Older conversations retain their original PostHog ID. A reference is not proof of identity.
 - **Identity.** `GET /support/config` uses `requireTenantContext`. It returns the caller's Uprevit user ID as the Support `distinctId`, plus an HMAC-SHA256 hex digest of that ID, signed with the PostHog Support secret. The secret never leaves the backend.
 - **Screenshots.** Customers can add up to 4 PNG, JPEG, GIF or WebP images, 5 MB each. Nothing is captured automatically. Images go to a private S3 bucket through a short-lived S3 POST policy. The ticket contains stable links in the form `https://<app>/support/attachments/<id>`, never S3 URLs.
 - **Screenshot reviewers.** `GET /support/attachments/{id}` does not use workspace membership. It verifies the Cognito access token for the environment, loads the user with `AdminGetUser`, and requires an enabled user with `email_verified=true` whose email is on the reviewer allowlist in SSM. The UI page `/support/attachments/<id>` is outside the workspace app shell, so it works for Cognito-only accounts.

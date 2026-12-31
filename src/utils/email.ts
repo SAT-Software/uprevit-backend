@@ -4,7 +4,7 @@ const SEND_DEADLINE_MS = 5000;
 
 const ses = new SESClient({
 	region: process.env.AWS_REGION || 'us-east-1',
-	maxAttempts: 2,
+	maxAttempts: process.env.SES_DISABLE_RETRIES === 'true' ? 1 : 2,
 	requestHandler: { connectionTimeout: 2000, requestTimeout: 3000 },
 });
 
