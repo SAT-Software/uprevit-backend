@@ -13,6 +13,14 @@ import { withTelemetry } from '../../utils/telemetry';
 const DAY = 86_400_000;
 const reminderDays = new Set([1, 3, 5, 7, 15, 25, 26, 27, 28, 29, 30]);
 
+const isConfirmedRejection = (error: unknown): boolean => {
+	if (!error || typeof error !== 'object') return false;
+	const { name, $metadata } = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+	const status = $metadata?.httpStatusCode;
+	return (status !== undefined && status >= 400 && status < 500) ||
+		['Throttling', 'ThrottlingException', 'TooManyRequestsException', 'LimitExceededException', 'MessageRejected'].includes(name ?? '');
+};
+
 const sendReminder = (to: string, invoiceId: string, deadline: number, day: number) => {
 	const title = Date.now() > deadline ? 'Invoice past due' : 'Payment reminder';
 	return sendEmail({
@@ -65,7 +73,8 @@ export const lambdaHandler = withTelemetry(async (event: ScheduledEvent): Promis
 
 					try {
 						await sendReminder(recipient, invoice.id, deadline, day);
-					} catch {
+					} catch (error) {
+						if (isConfirmedRejection(error)) await claims.deleteOne({ _id: key });
 						failed++;
 					}
 				}
