@@ -8,6 +8,7 @@ import { requirePlatformOperator } from '../../utils/platformAdminContext';
 import { recordPlatformAuditEvent } from '../../utils/platformAuditLog';
 import { getBillingAccountByWorkspaceId } from '../../utils/billing/billingAccounts';
 import { buildChargebeeBillingDetail } from '../../utils/billing/chargebeeBillingDetail';
+import { parseListQuery } from '../../utils/listQuery';
 import { withTelemetry } from '../../utils/telemetry';
 
 /**
@@ -33,7 +34,34 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 		const account = await getBillingAccountByWorkspaceId(workspaceObjectId);
 		if (!account) return ResponseWrapper.notFound('Billing account not found');
 
-		const detail = await buildChargebeeBillingDetail(account);
+		const hasPaginationParams =
+			event.queryStringParameters?.page !== undefined ||
+			event.queryStringParameters?.limit !== undefined;
+		let invoicePage = 1;
+		let invoiceLimit = 10;
+
+		if (hasPaginationParams) {
+			const listQueryResult = parseListQuery({
+				query: {
+					page: event.queryStringParameters?.page,
+					limit: event.queryStringParameters?.limit,
+				},
+				allowedSortFields: ['date'],
+				defaultSort: 'date',
+				defaultOrder: 'desc',
+			});
+			if (listQueryResult.error) return listQueryResult.error;
+
+			invoicePage = listQueryResult.value!.page;
+			invoiceLimit = listQueryResult.value!.limit;
+		}
+
+		const detail = await buildChargebeeBillingDetail(
+			account,
+			hasPaginationParams
+				? { invoicePage, invoiceLimit }
+				: { paginate: false },
+		);
 
 		const { auth, operator } = operatorResult.context;
 		await recordPlatformAuditEvent({
