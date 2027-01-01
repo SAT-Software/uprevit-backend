@@ -440,9 +440,8 @@ export const listChargebeeInvoicesForCustomer = async (
 ): Promise<ChargebeeInvoice[]> => {
 	const invoices: ChargebeeInvoice[] = [];
 	let offset: string | undefined;
-	const maxPages = 10;
 
-	for (let page = 0; page < maxPages; page += 1) {
+	for (;;) {
 		const result = await chargebeeRequest<ChargebeeListResponse<ChargebeeInvoice>>({
 			method: 'GET',
 			path: '/invoices',
@@ -455,11 +454,9 @@ export const listChargebeeInvoicesForCustomer = async (
 		});
 
 		invoices.push(...result.list.map((entry) => entry.invoice));
-		if (!result.next_offset) break;
+		if (!result.next_offset) return invoices;
 		offset = result.next_offset;
 	}
-
-	return invoices;
 };
 
 export const retrieveChargebeeInvoice = async (

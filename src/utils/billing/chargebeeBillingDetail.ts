@@ -132,12 +132,18 @@ export const resolveLiveWorkspaceBillingPreview = async (account: BillingAccount
 	}
 };
 
-export const buildChargebeeBillingDetail = async (account: BillingAccount & { _id: ObjectId }) => {
+export const buildChargebeeBillingDetail = async (
+	account: BillingAccount & { _id: ObjectId },
+	options: { invoicePage?: number; invoiceLimit?: number; paginate?: boolean } = {},
+) => {
 	const customerId = account.chargebee?.customerId?.trim();
 	const subscriptionId = account.chargebee?.subscriptionId?.trim();
+	const paginate = options.paginate ?? true;
+	const invoicePage = Math.max(options.invoicePage ?? 1, 1);
+	const invoiceLimit = Math.min(Math.max(options.invoiceLimit ?? 10, 1), 100);
 
 	let serializedAccount = serializeBillingAccount(account);
-	let invoices: ReturnType<typeof serializeInvoiceSummary>[] = [];
+	let allInvoices: ReturnType<typeof serializeInvoiceSummary>[] = [];
 	let invoiceError: string | null = null;
 
 	if (customerId && isChargebeeConfigured()) {
@@ -147,7 +153,7 @@ export const buildChargebeeBillingDetail = async (account: BillingAccount & { _i
 		const invoicePromise = listChargebeeInvoicesForCustomer(customerId)
 			.then((fetched) => {
 				fetchedInvoices = fetched;
-				invoices = fetched.map(serializeInvoiceSummary);
+				allInvoices = fetched.map(serializeInvoiceSummary);
 			})
 			.catch((error) => {
 				invoiceError = error instanceof Error ? error.message : 'Failed to fetch invoices';
@@ -171,6 +177,25 @@ export const buildChargebeeBillingDetail = async (account: BillingAccount & { _i
 		}
 	}
 
+	const totalCount = allInvoices.length;
+	const totalPages = paginate
+		? Math.ceil(totalCount / invoiceLimit)
+		: totalCount > 0
+			? 1
+			: 0;
+	const currentPage = paginate
+		? Math.min(invoicePage, Math.max(totalPages, 1))
+		: 1;
+	const start = (currentPage - 1) * invoiceLimit;
+	const invoices = paginate
+		? allInvoices.slice(start, start + invoiceLimit)
+		: allInvoices;
+	const dueInvoices = allInvoices.filter(
+		(invoice) =>
+			invoice.amountDue > 0 &&
+			!['paid', 'voided', 'pending'].includes(invoice.status),
+	);
+
 	return {
 		account: serializedAccount,
 		connection: {
@@ -180,6 +205,15 @@ export const buildChargebeeBillingDetail = async (account: BillingAccount & { _i
 			subscriptionId: subscriptionId ?? null,
 		},
 		invoices,
+		dueInvoices,
+		invoicesPagination: {
+			currentPage,
+			totalPages,
+			totalCount,
+			limit: paginate ? invoiceLimit : totalCount,
+			hasNextPage: paginate && currentPage < totalPages,
+			hasPrevPage: paginate && currentPage > 1,
+		},
 		invoiceError,
 	};
 };
