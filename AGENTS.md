@@ -1,5 +1,8 @@
 - Use npm, not Bun or npx.
-- Use Git Flow for branching.
+- Branch features and bug fixes from `develop` and open PRs back to `develop`.
+- Before opening or merging a PR to `main`, verify its source is `release/x.y.z` cut from the latest `develop` or an explicitly approved `hotfix/*` cut from `main`. Never push directly to `main`.
+- Follow the [README release steps](./README.md#release-flow). Align versions and verify the backend before releasing the UI.
+- After production verification, fast-forward `demo` to the exact deployed `main` SHA, then merge `main` back into `develop` via PR. Never preview changes on `demo` or force-push it.
 - Never delete any branch (local or remote), including merged ones: merge with `gh pr merge <n> --merge --match-head-commit <sha>` and never pass `--delete-branch`.
 - Frontend repo of this project is located at `../uprevit-ui`. If anything needs to be updated there, use this location and make the changes.
 - While creating files and folders, look at similar existing ones for naming and placement (e.g. handlers in `src/controllers/<domain>/`, shared helpers in `src/utils/`, one-off scripts in `src/scripts/`).
