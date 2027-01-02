@@ -235,20 +235,6 @@ const notifyReady = async (job: ExportJobDocument, expiresAt: Date) => {
 	});
 };
 
-const markDelivered = async (job: ExportJobDocument) => {
-	const db = await getDb();
-	await db.collection<Workspace>('workspaces').updateOne(
-		{
-			_id: job.workspaceId, deletionJobId: { $exists: false }, endedAt: { $lte: new Date() },
-			'offboarding.exportStatus': 'requested', 'offboarding.exportJobId': job._id,
-		},
-		{
-			$set: { 'offboarding.exportStatus': 'delivered', 'offboarding.revision': new ObjectId() },
-			$unset: { 'offboarding.exportJobId': '' },
-		},
-	);
-};
-
 const planArchives = async (job: ExportJobDocument): Promise<StepResult> => {
 	const deletedKeys = await getDeletedSourceFileKeys(job.workspaceId);
 	const uploads = (await listWorkspaceObjects(`uploads/${job.workspaceId}/`, 'uploads')).filter(({ key }) => !deletedKeys.has(key));
@@ -361,7 +347,6 @@ const deliverArchive = async (job: ExportJobDocument) => {
 		job = completed;
 	}
 	const downloadable = job.expiresAt.getTime() - Date.now() >= 1000;
-	if (downloadable && job.workspaceExport?.requestedBy === 'platform_admin') await markDelivered(job);
 	await cleanWorkspaceExport(job);
 	if (downloadable) await notifyReady(job, job.expiresAt);
 	await (await jobs()).updateOne({ _id: job._id }, { $unset: { 'workspaceExport.notificationPending': '', 'workspaceExport.leaseUntil': '' } });

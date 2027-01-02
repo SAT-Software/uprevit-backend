@@ -17,17 +17,17 @@ export const protectedSourceProducts = async (
 	}, { session, projection: { product_name: 1 } }).toArray();
 };
 
-export const protectedSourceFolderIds = async (db: Db, workspaceId: ObjectId) => {
+export const protectedSourceFolderIds = async (db: Db, workspaceId: ObjectId, session?: ClientSession) => {
 	const folders: SourceFile[] = [];
 	for (const name of ['sourceFiles', DELETED_SOURCE_FILES_COLLECTION]) {
 		const cursor = db.collection<SourceFile>(name).find(
 			{ workspace_id: workspaceId, type: 'folder' },
-			{ projection: { parentId: 1, product_id: 1 } },
+			{ projection: { parentId: 1, product_id: 1 }, ...(session && { session }) },
 		);
 		for await (const folder of cursor) folders.push(folder);
 	}
 
-	const products = await protectedSourceProducts(db, workspaceId, folders);
+	const products = await protectedSourceProducts(db, workspaceId, folders, session);
 	const protectedIds = new Set(products.map(({ _id }) => _id.toString()));
 	const children = new Map<string, ObjectId[]>();
 	const result = new Map<string, ObjectId>();
