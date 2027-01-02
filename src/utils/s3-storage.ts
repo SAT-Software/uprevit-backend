@@ -5,6 +5,7 @@ import { ObjectId } from "mongodb";
 import crypto from "node:crypto";
 import type { Readable } from "node:stream";
 import { WORKFLOW_ATTACHMENT_MAX_BYTES } from "../models/workflowDiscussion";
+import { logWarn } from "./logger";
 
 export type TenantUploadSigningOptions = {
 	workspaceId: string | ObjectId;
@@ -181,7 +182,24 @@ export const assertTenantUploadKeyAllowed = (
 	}
 };
 
-export const createPresignedGetUrl = async (
+const safeSigningErrorDetails = (error: unknown) => {
+	const record = error && typeof error === "object"
+		? error as { Code?: unknown; code?: unknown; $metadata?: { httpStatusCode?: unknown } }
+		: {};
+	const code = typeof record.Code === "string"
+		? record.Code
+		: typeof record.code === "string" ? record.code : undefined;
+	const statusCode = typeof record.$metadata?.httpStatusCode === "number"
+		? record.$metadata.httpStatusCode
+		: undefined;
+	return {
+		errorName: error instanceof Error ? error.name : "UnknownError",
+		...(code && { errorCode: code }),
+		...(statusCode !== undefined && { statusCode }),
+	};
+};
+
+const signUploadGetUrl = async (
 	key: string,
 	signingOptions: TenantUploadSigningOptions,
 ) => {
@@ -197,9 +215,22 @@ export const createPresignedGetUrl = async (
 		Key: normalizedKey,
 	});
 
-	const url = await getSignedUrl(client, command, { expiresIn: VIEW_URL_EXPIRES_IN_SECONDS });
+	return getSignedUrl(client, command, { expiresIn: VIEW_URL_EXPIRES_IN_SECONDS });
+};
 
-	return url;
+export const createPresignedGetUrl = async (
+	key: string,
+	signingOptions: TenantUploadSigningOptions,
+) => {
+	try {
+		return await signUploadGetUrl(key, signingOptions);
+	} catch (error) {
+		logWarn("Failed to sign private upload URL", {
+			operation: "presign_get_upload",
+			...safeSigningErrorDetails(error),
+		});
+		throw error;
+	}
 };
 
 /**
@@ -473,15 +504,19 @@ export const createPresignedGetUrlMap = async (
 ): Promise<Map<string, string>> => {
 	const uniqueKeys = [...new Set(keys.map(normalizeKey).filter((key): key is string => Boolean(key)))];
 	const signedUrlMap = new Map<string, string>();
+	let failedCount = 0;
+	let firstError: unknown;
 
 	for (let i = 0; i < uniqueKeys.length; i += SIGNING_CONCURRENCY) {
 		const keyChunk = uniqueKeys.slice(i, i + SIGNING_CONCURRENCY);
 		const chunkResults = await Promise.all(
 			keyChunk.map(async (key) => {
 				try {
-					const url = await createPresignedGetUrl(key, signingOptions);
+					const url = await signUploadGetUrl(key, signingOptions);
 					return { key, url };
-				} catch {
+				} catch (error) {
+					failedCount += 1;
+					if (firstError === undefined) firstError = error;
 					return null;
 				}
 			}),
@@ -494,12 +529,23 @@ export const createPresignedGetUrlMap = async (
 		}
 	}
 
+	if (failedCount > 0) {
+		logWarn("Failed to sign some private upload image URLs", {
+			operation: "presign_get_upload_map",
+			requested: uniqueKeys.length,
+			failed: failedCount,
+			...safeSigningErrorDetails(firstError),
+		});
+	}
+
 	return signedUrlMap;
 };
 
 export const createStandardSymbolPresignedGetUrlMap = async (keys: string[]): Promise<Map<string, string>> => {
 	const uniqueKeys = [...new Set(keys.map(normalizeKey).filter((key): key is string => Boolean(key)))];
 	const signedUrlMap = new Map<string, string>();
+	let failedCount = 0;
+	let firstError: unknown;
 
 	for (let i = 0; i < uniqueKeys.length; i += SIGNING_CONCURRENCY) {
 		const keyChunk = uniqueKeys.slice(i, i + SIGNING_CONCURRENCY);
@@ -508,7 +554,9 @@ export const createStandardSymbolPresignedGetUrlMap = async (keys: string[]): Pr
 				try {
 					const url = await createStandardSymbolPresignedGetUrl(key);
 					return { key, url };
-				} catch {
+				} catch (error) {
+					failedCount += 1;
+					if (firstError === undefined) firstError = error;
 					return null;
 				}
 			}),
@@ -518,6 +566,15 @@ export const createStandardSymbolPresignedGetUrlMap = async (keys: string[]): Pr
 			if (!result) continue;
 			signedUrlMap.set(result.key, result.url);
 		}
+	}
+
+	if (failedCount > 0) {
+		logWarn("Failed to sign some standard symbol image URLs", {
+			operation: "presign_get_standard_symbol_map",
+			requested: uniqueKeys.length,
+			failed: failedCount,
+			...safeSigningErrorDetails(firstError),
+		});
 	}
 
 	return signedUrlMap;

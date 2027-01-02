@@ -228,6 +228,17 @@ Conditions:
   IsProdStack: !Equals [!Ref AWS::StackName, "uprevit-prod"]
 
 Resources:
+  UploadsReadPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action:
+              - s3:GetObject
+            Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+
   HealthFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -636,11 +647,8 @@ Resources:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Policies:
+        - !Ref UploadsReadPolicy
         - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
             - Effect: Allow
               Action:
                 - cognito-idp:AdminGetUser
@@ -660,11 +668,7 @@ Resources:
       CodeUri: src/
       Handler: controllers/users/getUser.lambdaHandler
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         GetUser:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -684,11 +688,7 @@ Resources:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         UpdateUser:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -761,11 +761,7 @@ Resources:
       CodeUri: src/
       Handler: controllers/users/getAllUsersByWorkspace.lambdaHandler
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         GetAllUsersByWorkspace:
           Type: Api
@@ -866,11 +862,8 @@ Resources:
           CHARGEBEE_APPROVER_SEAT_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeApproverSeatAddonItemPriceIdMonthly
           CHARGEBEE_SSO_ADDON_ITEM_PRICE_ID_MONTHLY: !Ref ChargebeeSsoAddonItemPriceIdMonthly
       Policies:
+        - !Ref UploadsReadPolicy
         - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
             - Effect: Allow
               Action:
                 - cognito-idp:AdminUpdateUserAttributes
@@ -895,11 +888,7 @@ Resources:
       CodeUri: src/
       Handler: controllers/workspaces/getWorkspace.lambdaHandler
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         GetWorkspace:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -919,11 +908,7 @@ Resources:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         UpdateWorkspace:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -985,11 +970,7 @@ Resources:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         CreateDepartment:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -1005,11 +986,7 @@ Resources:
       CodeUri: src/
       Handler: controllers/departments/getDepartment.lambdaHandler
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         GetDepartment:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -1025,11 +1002,7 @@ Resources:
       CodeUri: src/
       Handler: controllers/departments/getAllDepartments.lambdaHandler
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         GetAllDepartments:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-0-31.md#api
@@ -1063,11 +1036,7 @@ Resources:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         UpdateDepartment:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -1105,11 +1074,7 @@ Resources:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         CreateProject:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -1129,11 +1094,7 @@ Resources:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         UpdateProject:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -1149,11 +1110,7 @@ Resources:
       CodeUri: src/
       Handler: controllers/projects/getAllProjects.lambdaHandler
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         GetAllProjects:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -1169,11 +1126,7 @@ Resources:
       CodeUri: src/
       Handler: controllers/projects/getProject.lambdaHandler
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         GetProject:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -1249,11 +1202,7 @@ Resources:
       CodeUri: src/
       Handler: controllers/products/getAllProducts.lambdaHandler
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         GetAllProducts:
           Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
@@ -1385,11 +1334,7 @@ Resources:
       CodeUri: src/
       Handler: controllers/workflows/getWorkflow.lambdaHandler
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         GetWorkflow:
           Type: Api
@@ -1471,15 +1416,12 @@ Resources:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Policies:
+        - !Ref UploadsReadPolicy
         - Statement:
             - Effect: Allow
               Action:
                 - ses:SendEmail
               Resource: !Sub "arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*"
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
       Events:
         DecideWorkflowAssignment:
           Type: Api
@@ -1549,11 +1491,7 @@ Resources:
       CodeUri: src/
       Handler: controllers/workflows/getWorkflowDiscussion.lambdaHandler
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         GetWorkflowDiscussion:
           Type: Api
@@ -1573,11 +1511,7 @@ Resources:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         AddWorkflowComment:
           Type: Api
@@ -1617,11 +1551,8 @@ Resources:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Policies:
+        - !Ref UploadsReadPolicy
         - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
             - Effect: Allow
               Action:
                 - ses:SendEmail
@@ -1685,11 +1616,8 @@ Resources:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Policies:
+        - !Ref UploadsReadPolicy
         - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
             - Effect: Allow
               Action:
                 - ses:SendEmail
@@ -1709,11 +1637,8 @@ Resources:
       CodeUri: src/
       Handler: controllers/products/getProductData.lambdaHandler
       Policies:
+        - !Ref UploadsReadPolicy
         - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
             - Effect: Allow
               Action:
                 - s3:GetObject
@@ -2003,11 +1928,7 @@ Resources:
       CodeUri: src/
       Handler: controllers/auditLogs/getAuditLogs.lambdaHandler
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         GetAuditLogs:
           Type: Api
@@ -2161,11 +2082,7 @@ Resources:
       CodeUri: src/
       Handler: controllers/bookmarks/getAllBookmarkedProducts.lambdaHandler
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         GetAllBookmarkedProducts:
           Type: Api
@@ -2290,11 +2207,7 @@ Resources:
           CHARGEBEE_SITE: !Ref ChargebeeSite
           CHARGEBEE_API_KEY: !Ref ChargebeeApiKey
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         CreateSourceFileAndFolder:
           Type: Api
@@ -2324,11 +2237,7 @@ Resources:
       CodeUri: src/
       Handler: controllers/sourceFiles/getSourceFilesByParent.lambdaHandler
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         GetSourceFilesByParent:
           Type: Api
@@ -2344,11 +2253,7 @@ Resources:
       CodeUri: src/
       Handler: controllers/sourceFiles/getCurrentFolderById.lambdaHandler
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         GetCurrentFolderById:
           Type: Api
@@ -2415,11 +2320,7 @@ Resources:
       CodeUri: src/
       Handler: controllers/reports/reportsQuery.lambdaHandler
       Policies:
-        - Statement:
-            - Effect: Allow
-              Action:
-                - s3:GetObject
-              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
+        - !Ref UploadsReadPolicy
       Events:
         ReportsQuery:
           Type: Api

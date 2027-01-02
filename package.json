@@ -11,6 +11,7 @@
     "dev:infra:watch": "bash scripts/sam-infra-sync.sh --watch",
     "deploy": "sam deploy --stack-name uprevit-test --region us-east-1 --no-confirm-changeset",
     "prepare:sam-env": "node scripts/prepare-sam-env.mjs",
+    "validate:upload-read": "node scripts/validate-upload-read-permissions.mjs",
     "start:local": "npm run prepare:sam-env && sam local start-api --env-vars .sam-local-env.json",
     "bootstrap:platform-admin": "npm --prefix src run bootstrap:platform-admin --",
     "cognito:sync-branding": "node scripts/sync-cognito-branding.mjs",
