@@ -2002,6 +2002,12 @@ Resources:
     Properties:
       CodeUri: src/
       Handler: controllers/auditLogs/getAuditLogs.lambdaHandler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
       Events:
         GetAuditLogs:
           Type: Api
@@ -2408,6 +2414,12 @@ Resources:
     Properties:
       CodeUri: src/
       Handler: controllers/reports/reportsQuery.lambdaHandler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "arn:aws:s3:::${UploadsBucket}/uploads/*"
       Events:
         ReportsQuery:
           Type: Api

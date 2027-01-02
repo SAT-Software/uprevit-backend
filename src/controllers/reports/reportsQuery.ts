@@ -10,6 +10,7 @@ import { logError } from '../../utils/logger';
 import { assertWorkspaceMatch, requireTenantContext } from '../../utils/tenantContext';
 import { validateMissingFields, validateObjectIds } from '../../utils/validationUtils';
 import { validateConditions, buildAggregationPipeline } from '../../utils/reports/queryBuilder';
+import { enrichUsersWithProfileAvatarUrls } from '../../utils/s3-storage';
 import { withTelemetry } from '../../utils/telemetry';
 
 /**
@@ -88,15 +89,21 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 			ownerIds.length > 0
 				? db.collection<User>('users').find({
 					_id: { $in: objectIdIds(ownerIds) },
-				}).project({ _id: 1, name: 1, email: 1 }).toArray()
+					workspaceId: context.workspaceId,
+				}).project({ _id: 1, name: 1, email: 1, profileAvatar: 1 }).toArray()
 				: [],
 		]);
 
+		const signedOwners = await enrichUsersWithProfileAvatarUrls(owners, {
+			workspaceId: context.workspaceId,
+			pendingOwnerId: context.cognitoSub,
+		});
 		const departmentMap = new Map(departments.map((d) => [d._id?.toString(), d.department_name]));
 		const projectMap = new Map(projects.map((p) => [p._id?.toString(), p.project_name]));
-		const ownerMap = new Map(owners.map((u) => [u._id?.toString(), u.name || u.email]));
+		const ownerMap = new Map(signedOwners.map((owner) => [owner._id?.toString(), owner]));
 
 		const transformedProducts = products.map((p: any) => {
+			const owner = ownerMap.get(p.owner_user_id?.toString());
 			const info = p.product_information?.data ?? {};
 			return {
 				_id: p._id,
@@ -114,7 +121,8 @@ export const lambdaHandler = withTelemetry(async (event: APIGatewayProxyEvent): 
 				actual_completion_date: p.actual_completion_date ?? null,
 				released_at: p.released_at ?? null,
 				version: p.version,
-				owner_name: ownerMap.get(p.owner_user_id?.toString()) || null,
+				owner_name: owner?.name || owner?.email || null,
+				owner_avatar: owner?.profileAvatar?.startsWith("https://") ? owner.profileAvatar : null,
 				market_geography: info.market_geography || null,
 				country_of_origin: info.country_of_origin || null,
 				commercial_clinical: info.commercial_clinical || null,
