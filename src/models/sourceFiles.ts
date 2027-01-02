@@ -20,4 +20,18 @@ export interface DeletedSourceFile extends SourceFile {
     deletionId: ObjectId
     deletedAt: Date
     deletedBy: ObjectId
+    purgeClaim?: {
+        reference: string
+        operator: string
+        claimedAt: Date
+        fingerprint: string
+        recordFingerprint: string
+        attemptId: string
+        leaseUntil: Date
+        s3Started: boolean
+        keys: string[]
+        pendingKeys: string[]
+        deletedObjects: number
+        keptCount: number
+    }
 }
