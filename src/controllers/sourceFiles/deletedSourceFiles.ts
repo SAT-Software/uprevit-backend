@@ -11,7 +11,10 @@ import { withTelemetry } from '../../utils/telemetry';
 import { requireTenantContext, tenantObjectIdFilter } from '../../utils/tenantContext';
 import { validateAllObjectIds } from '../../utils/validationUtils';
 
-const restorable = () => ({ deletedAt: { $gt: new Date(Date.now() - RESTORE_WINDOW_DAYS * DAY_MS) } });
+const restorable = () => ({
+	deletedAt: { $gt: new Date(Date.now() - RESTORE_WINDOW_DAYS * DAY_MS) },
+	purgeClaim: { $exists: false },
+});
 
 const findFreeName = async (
 	collection: Collection<SourceFile>,

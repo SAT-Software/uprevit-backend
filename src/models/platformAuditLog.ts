@@ -14,6 +14,7 @@ export const PLATFORM_AUDIT_ACTIONS = [
 	'workspace.freeze.update',
 	'workspace.pause.update',
 	'workspace.offboarding',
+	'workspace.deleted_source_file.purge',
 	'workspace.features.update',
 	'billing.account.view',
 	'billing.chargebee.view',
