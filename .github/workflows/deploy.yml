@@ -60,6 +60,9 @@ jobs:
           echo "Running Jest unit tests..."
           npm test -- --coverage=false
 
+      - name: Validate uploads read permissions
+        run: node scripts/validate-upload-read-permissions.mjs
+
       - name: Validate Cognito sync scripts and config
         run: |
           node --check scripts/sync-cognito-branding.mjs
